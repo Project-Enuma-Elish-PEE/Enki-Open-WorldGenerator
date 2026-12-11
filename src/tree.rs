@@ -309,11 +309,13 @@ pub fn grow(a: &Archetype, temp01: f32, humid: f32, stage: f32, light: f32, age:
     }
 
     // níveis de galho crescem com a idade
-    let levels = (1 + (age / 18.0) as u32).clamp(1, 4);
+    let levels = (1 + (age / 12.0) as u32).clamp(1, 4);
     let mut tips = vec![(prev, trunk_r * 0.7)];
     for level in 0..levels {
         let p_fork = fork_prob(a.delta, level);
-        let n = 2 + (p_fork * 2.0) as u32; // 2..4 galhos
+        // galhos por bifurcação crescem com a idade (e com a chance de bifurcar):
+        // árvore jovem abre 2, adulta chega a 5
+        let n = (2 + (p_fork * (1.0 + age * 0.02)) as u32).clamp(2, 5);
         let mut next = Vec::new();
         for (tip, r) in tips.iter().copied() {
             let radii: Vec<f32> = (0..n).map(|_| r * rng.range(0.55, 0.8)).collect();
