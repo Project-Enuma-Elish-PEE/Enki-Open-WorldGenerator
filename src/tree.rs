@@ -612,6 +612,135 @@ fn spawn_foliage(
     }
 }
 
+/// Raio da casca da copa a uma altura relativa ρ (o volume vem primeiro).
+fn hull_radius(env: &str, rho: f32, rho0: f32, rc: f32) -> f32 {
+    let q = ((rho - rho0) / (1.0 - rho0).max(1e-3)).clamp(0.0, 1.0);
+    let f = match env {
+        "cone" => (1.0 - 0.85 * q).max(0.12),               // cone inclinado
+        "guarda" => 0.30 + 0.70 * q,                        // guarda-chuva
+        "coluna" => 0.75 + 0.25 * (std::f32::consts::PI * q).sin(),
+        _ => 0.40 + 0.60 * (std::f32::consts::PI * q).sin(), // cúpula larga
+    };
+    rc * f
+}
+
+/// Card de folhagem: galhinho fino + folhas em planos cruzados (em vez de
+/// poliedro, que lê como pedra verde no preview sem textura).
+fn leaf_card(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], rng: &mut Rng) {
+    let w = norm(axis);
+    let helper = if w[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+    let u = norm(cross(helper, w));
+    let v = cross(w, u);
+    let end = add(at, mul(w, size * 0.9));
+    tube(m, at, end, size * 0.035, size * 0.02, 3);
+    let n = 6;
+    for k in 0..n {
+        let t = 0.2 + 0.8 * (k as f32 / n as f32);
+        let p = add(at, mul(w, size * 0.9 * t));
+        let ang = k as f32 * 2.399_963_2 + rng.range(0.0, 0.6);
+        let side = add(mul(u, ang.cos()), mul(v, ang.sin()));
+        let d2 = norm(add(mul(side, 0.85), mul(w, 0.45)));
+        let ll = size * rng.range(0.28, 0.38);
+        leaflet(m, p, add(p, mul(d2, ll)), ll * 0.30);
+    }
+}
+
+/// Esqueleto por atração: pontos dentro da casca puxam os galhos até eles.
+fn colonize(
+    roots: &[[f32; 3]],
+    h: f32,
+    rho0: f32,
+    hull: &dyn Fn(f32) -> f32,
+    n_attr: usize,
+    root_r: f32,
+    rng: &mut Rng,
+) -> (Vec<([f32; 3], [f32; 3], f32)>, Vec<[f32; 3]>) {
+    let mut nodes: Vec<[f32; 3]> = roots.to_vec();
+    let mut depth: Vec<u32> = vec![0; nodes.len()];
+    let mut edges: Vec<(usize, usize)> = Vec::new();
+    // pontos de atração espalhados dentro da casca
+    let mut attrs: Vec<[f32; 3]> = Vec::new();
+    for i in 0..n_attr {
+        let rho = rho0 + (1.0 - rho0) * ((i as f32 + 0.5) / n_attr as f32);
+        let ang = i as f32 * 2.399_963_2;
+        let rr = hull(rho) * rng.range(0.15, 0.95).sqrt();
+        attrs.push([ang.cos() * rr, h * rho, ang.sin() * rr]);
+    }
+    let step = (h * 0.045).max(0.05);
+    let kill = step * 1.7;
+    for _ in 0..64 {
+        if attrs.is_empty() {
+            break;
+        }
+        let mut acc = vec![[0.0f32; 3]; nodes.len()];
+        let mut cnt = vec![0u32; nodes.len()];
+        for a in &attrs {
+            let mut best = 0usize;
+            let mut bd = f32::MAX;
+            for (i, n) in nodes.iter().enumerate() {
+                let dx = n[0] - a[0];
+                let dy = n[1] - a[1];
+                let dz = n[2] - a[2];
+                let d = dx * dx + dy * dy + dz * dz;
+                if d < bd {
+                    bd = d;
+                    best = i;
+                }
+            }
+            if bd.sqrt() < kill * 4.0 {
+                let d = norm([
+                    a[0] - nodes[best][0],
+                    a[1] - nodes[best][1],
+                    a[2] - nodes[best][2],
+                ]);
+                acc[best] = add(acc[best], d);
+                cnt[best] += 1;
+            }
+        }
+        let n0 = nodes.len();
+        let mut grew = false;
+        for i in 0..n0 {
+            if cnt[i] == 0 {
+                continue;
+            }
+            let dir = norm(acc[i]);
+            let p = add(nodes[i], mul(dir, step));
+            nodes.push(p);
+            depth.push(depth[i] + 1);
+            edges.push((i, nodes.len() - 1));
+            grew = true;
+        }
+        if !grew {
+            break;
+        }
+        // atratores alcançados saem
+        attrs.retain(|a| {
+            !nodes.iter().any(|n| {
+                let dx = n[0] - a[0];
+                let dy = n[1] - a[1];
+                let dz = n[2] - a[2];
+                dx * dx + dy * dy + dz * dz < kill * kill
+            })
+        });
+    }
+    let mut has_child = vec![false; nodes.len()];
+    for (a, _) in &edges {
+        has_child[*a] = true;
+    }
+    let tips: Vec<[f32; 3]> = (0..nodes.len())
+        .filter(|i| !has_child[*i])
+        .map(|i| nodes[i])
+        .collect();
+    let segs = edges
+        .iter()
+        .map(|&(a, b)| {
+            let r = (root_r * 0.68f32.powi(depth[b] as i32)).max(0.02);
+            (nodes[a], nodes[b], r)
+        })
+        .collect();
+    (segs, tips)
+}
+
 /// Gera a árvore de um arquétipo para um clima e uma idade (anos efetivos).
 /// A idade escala diâmetro, altura, nº de níveis, galhos e folhas.
 #[allow(clippy::too_many_arguments)]
@@ -745,6 +874,33 @@ pub fn grow(
         2
     };
     let rho0 = (hb / h).clamp(0.0, 0.95);
+    if sil.style == LeafStyle::Simple {
+        // ---- casca primeiro: a copa é uma envoltória; os galhos só a alcançam
+        let hull0 = sil.crown_start.clamp(0.0, 0.9);
+        let hull = |rho: f32| hull_radius(env, rho, hull0, rc);
+        let roots: Vec<[f32; 3]> = tips.iter().map(|t| t.0).collect();
+        let n_attr = ((16.0 + h * 4.0) as usize).clamp(16, 180);
+        let root_r = if trunk.is_empty() {
+            (d * 0.5).max(0.02)
+        } else {
+            trunk.last().unwrap().1.max(0.03)
+        };
+        let (segs, tips_out) = colonize(&roots, h, hull0, &hull, n_attr, root_r, &mut rng);
+        for (from, to, r) in segs {
+            tube(&mut out.mesh, from, to, r, r * 0.7, 3);
+            out.branches += 1;
+        }
+        out.wood = out.mesh.idx.len();
+        let leaf_size = (rc * 0.16).clamp(0.12, 1.1);
+        // teto de cards: a copa não precisa de uma folha por ponta minúscula
+        let max_cards = ((30.0 + h * 2.0) as usize).clamp(16, 90);
+        for t in tips_out.into_iter().take(max_cards) {
+            let axis = [rng.range(-0.4, 0.4), 1.0, rng.range(-0.4, 0.4)];
+            leaf_card(&mut out.mesh, t, leaf_size, axis, &mut rng);
+            out.leaves += 1;
+        }
+        return out;
+    }
     let mut branch_no = 0u32;
     let mut node_no = 0u32;
     // pontas dos dois últimos níveis: a copa inteira, não só a tampa

@@ -323,10 +323,12 @@ O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
   de área (da Vinci), com 21 arquétipos (bioma × estágio sucessional).
 - `grow()` transforma clima + idade em malha (tronco, galhos por filotaxia,
   copa): idade define diâmetro, altura, nº de níveis, galhos e densidade.
-- A copa é feita de sub-clusters volumétricos (octaedros subdivididos e
-  deformados) orientados pelo galho, com desvio lateral em 3D - nada de discos
-  planos empilhados. O orçamento de triângulos cresce com a altura e o pinheiro
-  ganha reforço para a saia do cone.
+- Volume primeiro: cada espécie define uma casca de copa (cone inclinado,
+  cúpula larga, guarda-chuva, tufo baixo). O esqueleto cresce por atração
+  (space colonization): pontos dentro da casca puxam os galhos até eles, então
+  não sobra galho no lugar errado nem folha no vazio.
+- Nas pontas, cards de folhagem (galhinho fino + folhas em planos cruzados) em
+  vez de poliedros. Palmeira e salgueiro mantêm frondes e fios compostos.
 - O OBJ do preview separa `usemtl wood` (tronco/galhos) de `usemtl leaf`
   (copa), para o launcher desenhar madeira e folhagem em paletas diferentes.
 - No render, árvores usam 4 variantes procedurais por espécie (idade por
