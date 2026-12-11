@@ -51,9 +51,9 @@ public final class Launcher extends JFrame {
     private final Engine engine = new ProcessEngine();
 
     // ---- campos de configuração ----
-    private final JTextField binary = new JTextField(s.binary, 24);
-    private final JTextField cwd = new JTextField(s.cwd, 24);
-    private final JTextField worldFile = new JTextField(s.worldFile, 24);
+    private final JTextField binary = fitField(new JTextField(s.binary), 46);
+    private final JTextField cwd = fitField(new JTextField(s.cwd), 46);
+    private final JTextField worldFile = fitField(new JTextField(s.worldFile), 46);
     private final JButton rndSeed = new JButton("Aleatória");
     private final JSpinner seed = spin(s.seed, 0L, 4_294_967_295L, 1L, "0");
     private final JSpinner size = spin(s.size, 128, 8192, 100, "0");
@@ -76,7 +76,7 @@ public final class Launcher extends JFrame {
     private final JCheckBox cache = new JCheckBox("Usar cache do mundo em disco", s.cache);
     private final JCheckBox gpu = new JCheckBox("Tentar GPU no clima (conferido; cai no CPU se divergir)", s.gpu);
     private final JComboBox<String> simd = new JComboBox<>(new String[] {"auto", "avx2", "sse4.1", "neon", "scalar"});
-    private final JTextField cacheDir = new JTextField(s.cacheDir, 12);
+    private final JTextField cacheDir = fitField(new JTextField(s.cacheDir), 30);
 
     // ---- ações / saída ----
     private final JButton play = new JButton("Jogar");
@@ -762,9 +762,9 @@ public final class Launcher extends JFrame {
             JFileChooser fc = new JFileChooser(s.workDir().toFile());
             if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) binary.setText(fc.getSelectedFile().getPath());
         });
-        JPanel p = new JPanel(new BorderLayout(4, 0));
-        p.add(binary, BorderLayout.CENTER);
-        p.add(pick, BorderLayout.EAST);
+        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        p.add(binary);
+        p.add(pick);
         return p;
     }
 
@@ -812,9 +812,9 @@ public final class Launcher extends JFrame {
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         btns.add(pick);
         btns.add(auto);
-        JPanel p = new JPanel(new BorderLayout(4, 0));
-        p.add(worldFile, BorderLayout.CENTER);
-        p.add(btns, BorderLayout.EAST);
+        JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        p.add(worldFile);
+        p.add(btns);
         return p;
     }
 
@@ -880,9 +880,10 @@ public final class Launcher extends JFrame {
         p.add(new JLabel(label), c);
         c.gridx = 1;
         c.weightx = 1;
-        // spinners ficam no tamanho do valor (o columns dinâmico só aparece se
-        // a célula não esticar o componente); os campos de texto ocupam a linha
-        c.fill = comp instanceof JSpinner ? GridBagConstraints.NONE : GridBagConstraints.HORIZONTAL;
+        // controles com tamanho próprio ficam no tamanho do conteúdo; só os
+        // que realmente pedem a linha inteira (painéis etc.) são esticados
+        boolean own = comp instanceof JSpinner || comp instanceof JComboBox || comp instanceof JTextField;
+        c.fill = own ? GridBagConstraints.NONE : GridBagConstraints.HORIZONTAL;
         p.add(comp, c);
         return y + 1;
     }
@@ -895,6 +896,29 @@ public final class Launcher extends JFrame {
         fitSpinner(sp);
         sp.addChangeListener(e -> fitSpinner(sp));
         return sp;
+    }
+
+    /** campo de texto do tamanho do conteúdo (até `max`), reajustado ao digitar */
+    private static JTextField fitField(JTextField f, int max) {
+        Runnable fit = () -> f.setColumns(Math.min(max, Math.max(6, f.getText().length() + 3)));
+        fit.run();
+        f.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                fit.run();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                fit.run();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                fit.run();
+            }
+        });
+        return f;
     }
 
     /** caixa do spinner do tamanho do valor atual + uma folga */
