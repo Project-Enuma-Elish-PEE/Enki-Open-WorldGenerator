@@ -8,6 +8,9 @@ struct Cam {
   up: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> cam: Cam;
+// panorama equiretangular do céu (2:1)
+@group(0) @binding(1) var sky_tex: texture_2d<f32>;
+@group(0) @binding(2) var sky_smp: sampler;
 
 struct VOut {
   @builtin(position) clip: vec4<f32>,
@@ -65,6 +68,17 @@ fn fs(i: VOut) -> @location(0) vec4<f32> {
   let dir = normalize(fwd + right * (i.ndc.x * tan_half * aspect) + up * (i.ndc.y * tan_half));
 
   let y = clamp(dir.y, -1.0, 1.0);
+
+  // céu de verdade quando o panorama está carregado (flag em time.w)
+  if (cam.time.w > 0.5) {
+    let u = atan2(dir.z, dir.x) / (2.0 * 3.14159265) + 0.5;
+    let v = acos(clamp(dir.y, -1.0, 1.0)) / 3.14159265;
+    var col = textureSample(sky_tex, sky_smp, vec2<f32>(u, v)).rgb;
+    // névoa no horizonte, igual ao resto da cena
+    let hz = 1.0 - smoothstep(-0.02, 0.22, y);
+    col = mix(col, cam.fog.yzw, hz * 0.55);
+    return vec4<f32>(col, 1.0);
+  }
 
   // gradiente do céu
   let zenith = vec3<f32>(0.055, 0.115, 0.26);

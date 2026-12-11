@@ -13,6 +13,7 @@ const CMD_REQ: u8 = 1;
 const CMD_QUIT: u8 = 2;
 const MSG_WORLD: u8 = 10;
 const MSG_CHUNK: u8 = 11;
+const MSG_PROPS: u8 = 12;
 const MSG_ERR: u8 = 255;
 
 /// Cabeçalho do mundo enviado pelo servidor.
@@ -26,6 +27,24 @@ pub struct WorldInfo {
     pub chunk: usize,
     /// spawn no mundo completo (metros)
     pub spawn: (f32, f32),
+}
+
+/// Prop recebido do servidor (coordenadas do mundo completo).
+#[derive(Clone, Copy, Debug)]
+pub struct WireProp {
+    pub species: u16,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub scale: f32,
+    pub rot: f32,
+}
+
+/// Região baixada: mundo local + metadados + props.
+pub struct Fetched {
+    pub world: World,
+    pub info: RegionInfo,
+    pub props: Vec<WireProp>,
 }
 
 pub struct Chunk {
@@ -99,8 +118,9 @@ pub fn connect(addr: &str) -> std::io::Result<(TcpStream, WorldInfo)> {
     Ok((s, info))
 }
 
-/// Pede um chunk (passo = LOD) e lê a resposta.
-pub fn fetch_chunk(s: &mut TcpStream, cx: i32, cz: i32, step: u16) -> std::io::Result<Chunk> {
+/// Pede um chunk (passo = LOD) e lê a resposta. No passo 1 vem também a
+/// mensagem PROPS com a natureza/animais da mesma área.
+pub fn fetch_chunk(s: &mut TcpStream, cx: i32, cz: i32, step: u16) -> std::io::Result<(Chunk, Vec<WireProp>)> {
     let mut req = Vec::with_capacity(11);
     req.push(CMD_REQ);
     req.extend(cx.to_le_bytes());
@@ -138,17 +158,38 @@ pub fn fetch_chunk(s: &mut TcpStream, cx: i32, cz: i32, step: u16) -> std::io::R
     read_exact(s, &mut color)?;
     let mut mask = vec![0u8; cnt];
     read_exact(s, &mut mask)?;
-    Ok(Chunk {
-        cx,
-        cz,
-        step,
-        g,
-        height,
-        water,
-        river,
-        color,
-        mask,
-    })
+
+    // props (só no passo 1): sempre vem a mensagem, mesmo com lista vazia
+    let mut props = Vec::new();
+    if step == 1 {
+        let mut h = [0u8; 13];
+        read_exact(s, &mut h)?;
+        if h[0] == MSG_ERR {
+            return Err(read_error(s, &h));
+        }
+        if h[0] != MSG_PROPS {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "mensagem inesperada"));
+        }
+        let count = u32_at(&h, 9) as usize;
+        let mut b = vec![0u8; count * 22];
+        read_exact(s, &mut b)?;
+        for k in 0..count {
+            let o = k * 22;
+            props.push(WireProp {
+                species: u16_at(&b, o),
+                x: f32_at(&b, o + 2),
+                z: f32_at(&b, o + 6),
+                y: f32_at(&b, o + 10),
+                scale: f32_at(&b, o + 14),
+                rot: f32_at(&b, o + 18),
+            });
+        }
+    }
+
+    Ok((
+        Chunk { cx, cz, step, g, height, water, river, color, mask },
+        props,
+    ))
 }
 
 /// Metadados da região baixada.
@@ -163,7 +204,7 @@ pub struct RegionInfo {
 }
 
 /// Baixa a região ao redor do spawn do mundo.
-pub fn fetch_region(addr: &str, radius: i32) -> std::io::Result<(World, RegionInfo)> {
+pub fn fetch_region(addr: &str, radius: i32) -> std::io::Result<Fetched> {
     let (_s, info) = connect(addr)?;
     let cell = info.world / (info.n as f32 - 1.0);
     let span = info.chunk;
@@ -179,7 +220,7 @@ pub fn fetch_region_around(
     cx: i32,
     cz: i32,
     radius: i32,
-) -> std::io::Result<(World, RegionInfo)> {
+) -> std::io::Result<Fetched> {
     let (mut s, info) = connect(addr)?;
     let cell = info.world / (info.n as f32 - 1.0);
     let span = info.chunk; // células por chunk no passo 1
@@ -211,9 +252,11 @@ pub fn fetch_region_around(
         span,
         (2 * radius + 1) * (2 * radius + 1)
     );
+    let mut props = Vec::new();
     for dz in -radius..=radius {
         for dx in -radius..=radius {
-            let c = fetch_chunk(&mut s, cx + dx, cz + dz, 1)?;
+            let (c, mut pr) = fetch_chunk(&mut s, cx + dx, cz + dz, 1)?;
+            props.append(&mut pr);
             let g = c.g;
             for b in 0..g {
                 for a in 0..g {
@@ -234,5 +277,5 @@ pub fn fetch_region_around(
         }
     }
     let _ = s.write_all(&[CMD_QUIT]);
-    Ok((w, RegionInfo { span, center: (cx, cz), cell }))
+    Ok(Fetched { world: w, info: RegionInfo { span, center: (cx, cz), cell }, props })
 }

@@ -42,6 +42,15 @@ pub struct Tv {
     pub col: [f32; 3],
 }
 
+/// Prop visível: posição local no mundo, tipo (cor/forma) e escala.
+#[derive(Clone, Copy)]
+pub struct PropVis {
+    pub pos: [f32; 3],
+    /// 0 árvore · 1 arbusto · 2 gramínea · 3 pedra · 4 animal
+    pub kind: u8,
+    pub scale: f32,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Wv {
@@ -179,6 +188,12 @@ pub struct Renderer {
     draw: Vec<u32>,
     frame: u64,
     view_dist: f32,
+    // ---- props (marcadores) ----
+    props: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
+    // ---- céu ----
+    sky_bind: wgpu::BindGroup,
+    /// 1 = skybox carregado; 0 = usa o gradiente procedural
+    sky_flag: f32,
 }
 
 impl Renderer {
@@ -206,6 +221,64 @@ impl Renderer {
             label: Some("cam-bind"),
             layout: &bgl,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: cam_buf.as_entire_binding() }],
+        });
+
+        // ---- céu: skybox equiretangular (panorama 2:1) ----
+        let sky_path = std::env::var("ENKI_SKY")
+            .unwrap_or_else(|_| "assets/sky/kenney/Skyboxes/skybox-day.png".into());
+        let (sky_view, sky_flag) = load_sky(&device, &queue, &sky_path);
+        let sky_smp = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("sky-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let sky_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("sky-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sky_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("sky-bind"),
+            layout: &sky_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: cam_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sky_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sky_smp) },
+            ],
+        });
+        let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sky-layout"),
+            bind_group_layouts: &[Some(&sky_bgl)],
+            immediate_size: 0,
         });
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -310,7 +383,7 @@ impl Renderer {
 
         let sky_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sky-pipe"),
-            layout: Some(&layout),
+            layout: Some(&sky_layout),
             vertex: wgpu::VertexState {
                 module: &s_sh,
                 entry_point: Some("vs"),
@@ -358,6 +431,9 @@ impl Renderer {
             draw: Vec::new(),
             frame: 0,
             view_dist: 20_000.0,
+            props: None,
+            sky_bind,
+            sky_flag,
         }
     }
 
@@ -565,6 +641,18 @@ impl Renderer {
         }
     }
 
+    /// Define os props desenhados (cones marcadores por tipo). Vazio limpa.
+    pub fn set_props(&mut self, list: &[PropVis]) {
+        if list.is_empty() {
+            self.props = None;
+            return;
+        }
+        let (v, i) = prop_mesh(list);
+        let vb = self.make_buf("props-vb", bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX);
+        let ib = self.make_buf("props-ib", bytemuck::cast_slice(&i), wgpu::BufferUsages::INDEX);
+        self.props = Some((vb, ib, i.len() as u32));
+    }
+
     /// escolhe os chunks visíveis, constrói os que faltam (até `budget`) e monta a lista de desenho
     fn update(&mut self, cam: &Camera, aspect: f32, far: f32, budget: usize) {
         self.frame += 1;
@@ -661,7 +749,7 @@ impl Renderer {
                 self.start.elapsed().as_secs_f32(),
                 aspect,
                 (cam.fov * 0.5).tan(),
-                0.0,
+                self.sky_flag,
             ],
             fwd: { let d = cam.dir(); [d[0], d[1], d[2], 0.0] },
             up: [0.0, 1.0, 0.0, 0.0],
@@ -695,8 +783,10 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.cam_bind, &[]);
 
+            pass.set_bind_group(0, &self.sky_bind, &[]);
             pass.set_pipeline(&self.sky_pipe);
             pass.draw(0..3, 0..1);
+            pass.set_bind_group(0, &self.cam_bind, &[]);
 
             pass.set_pipeline(&self.terrain_pipe);
             for key in &self.draw {
@@ -704,6 +794,14 @@ impl Renderer {
                 pass.set_vertex_buffer(0, m.vb.slice(..));
                 pass.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..m.icount, 0, 0..1);
+            }
+
+            // props: cones marcadores (mesmo pipeline e formato do terreno)
+            if let Some((pvb, pib, pcount)) = &self.props {
+                pass.set_pipeline(&self.terrain_pipe);
+                pass.set_vertex_buffer(0, pvb.slice(..));
+                pass.set_index_buffer(pib.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..*pcount, 0, 0..1);
             }
 
             // água de trás para frente (mistura alfa); a lista está do mais perto ao mais longe
@@ -718,6 +816,99 @@ impl Renderer {
         }
         self.queue.submit([enc.finish()]);
     }
+}
+
+/// Malha dos props: um cone por objeto, colorido por tipo (marcador simples
+/// até o cliente carregar os modelos reais de `assets/nature`).
+fn prop_mesh(list: &[PropVis]) -> (Vec<Tv>, Vec<u32>) {
+    const SIDES: usize = 6;
+    let mut v: Vec<Tv> = Vec::with_capacity(list.len() * (SIDES + 2));
+    let mut idx: Vec<u32> = Vec::with_capacity(list.len() * SIDES * 6);
+    for q in list {
+        let (h, r, col): (f32, f32, [f32; 3]) = match q.kind {
+            0 => (11.0, 3.4, [0.13, 0.38, 0.15]),
+            1 => (3.2, 1.9, [0.30, 0.42, 0.16]),
+            2 => (0.9, 0.8, [0.55, 0.60, 0.28]),
+            3 => (1.8, 2.2, [0.44, 0.44, 0.43]),
+            _ => (2.6, 1.6, [0.85, 0.46, 0.12]),
+        };
+        let sc = q.scale.clamp(0.5, 1.8);
+        let (h, r) = (h * sc, r * sc);
+        let [x, y, z] = q.pos;
+        let base = v.len() as u32;
+        v.push(Tv {
+            pos: [x, y + h, z],
+            nrm: [0.0, 1.0, 0.0],
+            col: [col[0] * 1.15, col[1] * 1.15, col[2] * 1.15],
+        });
+        for s in 0..SIDES {
+            let a = std::f32::consts::TAU * s as f32 / SIDES as f32;
+            let (sa, ca) = (a.sin(), a.cos());
+            let inv = 1.0 / (1.0 + (r / h) * (r / h)).sqrt();
+            v.push(Tv {
+                pos: [x + ca * r, y, z + sa * r],
+                nrm: [ca * inv, (r / h) * inv, sa * inv],
+                col,
+            });
+        }
+        let cbase = v.len() as u32;
+        v.push(Tv {
+            pos: [x, y, z],
+            nrm: [0.0, -1.0, 0.0],
+            col: [col[0] * 0.55, col[1] * 0.55, col[2] * 0.55],
+        });
+        for s in 0..SIDES {
+            let s1 = (s + 1) % SIDES;
+            let a0 = base + 1 + s as u32;
+            let a1 = base + 1 + s1 as u32;
+            idx.extend_from_slice(&[base, a1, a0]); // lateral, CCW visto de fora
+            idx.extend_from_slice(&[cbase, a0, a1]); // base, normal para baixo
+        }
+    }
+    (v, idx)
+}
+
+/// Carrega o panorama do céu (equiretangular). Se falhar, devolve uma textura
+/// 1x1 e a flag 0, e o shader volta ao gradiente procedural.
+fn load_sky(device: &wgpu::Device, queue: &wgpu::Queue, path: &str) -> (wgpu::TextureView, f32) {
+    let img = image::open(path).ok().map(|i| i.to_rgba8());
+    let (w, h, data, flag) = match img {
+        Some(i) => (i.width(), i.height(), i.into_raw(), 1.0),
+        None => {
+            eprintln!("[sky] não consegui carregar {path}: usando o gradiente procedural");
+            (1, 1, vec![128u8, 150, 170, 255], 0.0)
+        }
+    };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("skybox"),
+        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * w),
+            rows_per_image: Some(h),
+        },
+        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+    );
+    if flag > 0.0 {
+        eprintln!("[sky] {path} ({w}x{h})");
+    }
+    (tex.create_view(&Default::default()), flag)
 }
 
 pub const SUN: [f32; 3] = [-0.55, 0.62, 0.42];

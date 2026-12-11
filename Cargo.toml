@@ -17,6 +17,8 @@ wgpu = "31"
 winit = { version = "0.30", optional = true }
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
+# só o decoder de PNG, para carregar os skyboxes
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [profile.release]
 opt-level = 3

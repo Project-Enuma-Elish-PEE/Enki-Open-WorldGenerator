@@ -162,21 +162,24 @@ struct StreamInfo {
 struct Loaded {
     world: terrain::World,
     stream: Option<StreamInfo>,
+    /// props em coordenadas do mundo completo (só no modo --connect)
+    props: Vec<client::WireProp>,
 }
 
 fn load_or_generate(o: &Opts) -> Loaded {
     // cliente do Temenanki server: baixa os chunks ao redor do spawn
     if let Some(addr) = &o.connect {
         match client::fetch_region(addr, o.radius) {
-            Ok((w, info)) => {
+            Ok(f) => {
                 return Loaded {
-                    world: w,
+                    world: f.world,
                     stream: Some(StreamInfo {
                         addr: addr.clone(),
                         radius: o.radius,
-                        span: info.span,
-                        center: info.center,
+                        span: f.info.span,
+                        center: f.info.center,
                     }),
+                    props: f.props,
                 }
             }
             Err(e) => {
@@ -198,7 +201,7 @@ fn load_or_generate(o: &Opts) -> Loaded {
                     w.world / 1000.0,
                     t.elapsed().as_secs_f32()
                 );
-                return Loaded { world: w, stream: None };
+                return Loaded { world: w, stream: None, props: Vec::new() };
             }
             Err(e) => {
                 eprintln!("[cache] não consegui carregar {path}: {e}");
@@ -215,7 +218,7 @@ fn load_or_generate(o: &Opts) -> Loaded {
                     persist::path_for(&o.cache, &o.p),
                     t.elapsed().as_secs_f32()
                 );
-                return Loaded { world: w, stream: None };
+                return Loaded { world: w, stream: None, props: Vec::new() };
             }
             Ok(None) => eprintln!("[cache] nenhum cache válido para estes parâmetros, gerando"),
             Err(e) => eprintln!("[cache] erro ao ler ({e}), gerando"),
@@ -231,7 +234,7 @@ fn load_or_generate(o: &Opts) -> Loaded {
             Err(e) => eprintln!("[cache] não consegui salvar: {e}"),
         }
     }
-    Loaded { world, stream: None }
+    Loaded { world, stream: None, props: Vec::new() }
 }
 
 fn main() {
@@ -250,8 +253,16 @@ fn main() {
     match o.cmd.as_str() {
         "gen" => {} // só gera/atualiza o cache
         "map" => maps::dump_maps(&world, &o.p, &o.out, &o.cache, o.world_file.as_deref()),
-        "shot" => shot(world, &o),
-        "run" => run(world, &o, loaded.stream),
+        "shot" => {
+            let origin = loaded
+                .stream
+                .as_ref()
+                .map(|st| region_origin(st, world.cell_size()))
+                .unwrap_or((0.0, 0.0));
+            let vis = props_to_vis(&world, &loaded.props, origin);
+            shot(world, &o, vis)
+        }
+        "run" => run(world, &o, loaded.stream, loaded.props),
         other => eprintln!("comandos: gen | map | shot | run | params  (recebi {other})"),
     }
 }
@@ -310,9 +321,11 @@ fn overview_cam(world_size: f32, hmax: f32) -> Camera {
 /// procura, em anéis a partir do centro, um ponto seco, baixo e plano para nascer
 
 // ---------------------------------------------------------------- shot
-fn shot(world: Arc<terrain::World>, o: &Opts) {
+fn shot(world: Arc<terrain::World>, o: &Opts, props: Vec<render::PropVis>) {
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut r = init_gpu(fmt, None);
+    eprintln!("[props] {} marcadores no shot", props.len());
+    r.set_props(&props);
     r.set_world(world.clone(), o.mesh, o.view);
 
     let (w, h) = (o.width, o.height);
@@ -338,6 +351,16 @@ fn shot(world: Arc<terrain::World>, o: &Opts) {
                 eye,
                 yaw: d[0].atan2(-d[2]),
                 pitch: (d[1] / len).asin(),
+                fov: 62f32.to_radians(),
+            }
+        }
+        // câmera rente ao chão, no spawn: útil para conferir props de perto
+        _ if o.walk => {
+            let (x, z) = terrain::find_spawn(&world);
+            Camera {
+                eye: [x, world.ground_at(x, z) + EYE_H, z],
+                yaw: 0.7,
+                pitch: -0.12,
                 fov: 62f32.to_radians(),
             }
         }
@@ -423,10 +446,46 @@ struct App {
     win: (u32, u32),
     // ---- streaming do servidor ----
     stream: Option<StreamInfo>,
-    pending: Option<std::sync::mpsc::Receiver<(terrain::World, client::RegionInfo)>>,
+    pending: Option<std::sync::mpsc::Receiver<client::Fetched>>,
+    /// último chunk pedido: evita repetir o pedido quando a região é limitada
+    /// pelo mundo e o centro não se move
+    last_req: Option<(i32, i32)>,
+    /// props já em coordenadas locais, para desenhar
+    props: Vec<render::PropVis>,
 }
 
-fn run(world: Arc<terrain::World>, o: &Opts, stream: Option<StreamInfo>) {
+/// converte props do mundo completo para o mundo local da região, assentando
+/// cada um na altura real do terreno no ponto (o jitter pode cair num declive)
+fn props_to_vis(w: &terrain::World, props: &[client::WireProp], origin: (f32, f32)) -> Vec<render::PropVis> {
+    use enki::terrain::scatter::{species_kind, Kind};
+    props
+        .iter()
+        .map(|q| {
+            let (x, z) = (q.x - origin.0, q.z - origin.1);
+            render::PropVis {
+            pos: [x, w.ground_at(x, z) - 0.4, z],
+            kind: match species_kind(q.species) {
+                Kind::Tree => 0,
+                Kind::Bush => 1,
+                Kind::Grass => 2,
+                Kind::Rock => 3,
+                Kind::Animal => 4,
+            },
+            scale: q.scale,
+            }
+        })
+        .collect()
+}
+
+/// origem (canto noroeste em metros) da região em streaming
+fn region_origin(st: &StreamInfo, cell: f32) -> (f32, f32) {
+    (
+        (st.center.0 - st.radius) as f32 * st.span as f32 * cell,
+        (st.center.1 - st.radius) as f32 * st.span as f32 * cell,
+    )
+}
+
+fn run(world: Arc<terrain::World>, o: &Opts, stream: Option<StreamInfo>, props: Vec<client::WireProp>) {
     let world_size = world.world;
     let mut cam = overview_cam(world_size, max_height(&world));
 
@@ -440,6 +499,10 @@ fn run(world: Arc<terrain::World>, o: &Opts, stream: Option<StreamInfo>) {
         cam.yaw = (c - x).atan2(-(c - z));
         cam.pitch = -0.05;
     }
+
+    let origin = stream.as_ref().map(|st| region_origin(st, world.cell_size())).unwrap_or((0.0, 0.0));
+    let vis = props_to_vis(&world, &props, origin);
+    eprintln!("[props] {} marcadores no mundo local", vis.len());
 
     let ev = EventLoop::new().expect("event loop");
     let mut app = App {
@@ -465,6 +528,8 @@ fn run(world: Arc<terrain::World>, o: &Opts, stream: Option<StreamInfo>) {
         win: (o.width, o.height),
         stream,
         pending: None,
+        last_req: None,
+        props: vis,
     };
     ev.run_app(&mut app).expect("run");
 }
@@ -476,17 +541,22 @@ impl App {
         let Some(st) = self.stream.clone() else { return };
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
-                Ok((w, info)) => {
+                Ok(f) => {
+                    let info = f.info;
                     let span_cell = info.span as f32 * info.cell;
                     // o mundo local mudou de origem: mantém o jogador no mesmo lugar
                     self.cam.eye[0] += (st.center.0 - info.center.0) as f32 * span_cell;
                     self.cam.eye[2] += (st.center.1 - info.center.1) as f32 * span_cell;
-                    self.world = Arc::new(w);
+                    self.world = Arc::new(f.world);
                     self.stream = Some(StreamInfo { center: info.center, span: info.span, ..st });
+                    let origin = region_origin(self.stream.as_ref().unwrap(), self.world.cell_size());
+                    self.props = props_to_vis(&self.world, &f.props, origin);
+                    eprintln!("[props] {} marcadores no mundo local", self.props.len());
                     let view = self.current_view();
                     if let Some(g) = self.gpu.as_mut() {
                         // descarta a malha antiga; o render reconstrói sob demanda
                         g.set_world(self.world.clone(), self.mesh, view);
+                        g.set_props(&self.props);
                     }
                     self.pending = None;
                 }
@@ -499,7 +569,11 @@ impl App {
         let lx = (self.cam.eye[0] / span_cell).floor() as i32;
         let lz = (self.cam.eye[2] / span_cell).floor() as i32;
         let abs = (st.center.0 - st.radius + lx, st.center.1 - st.radius + lz);
+        if self.last_req == Some(abs) {
+            return;
+        }
         if (abs.0 - st.center.0).abs().max((abs.1 - st.center.1).abs()) > (st.radius / 2).max(1) {
+            self.last_req = Some(abs);
             let (tx, rx) = std::sync::mpsc::channel();
             let (addr, radius) = (st.addr.clone(), st.radius);
             std::thread::spawn(move || {

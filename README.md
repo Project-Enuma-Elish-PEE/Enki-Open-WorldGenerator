@@ -49,6 +49,7 @@ Opções:
 | `--eye x,y,z --target x,y,z` | — | câmera do `shot` |
 | `--set chave=valor` | — | sobrescreve qualquer ajuste fino (repetível); `enki params` lista todos |
 | `--connect host:porta` | — | cliente: baixa os chunks do Temenanki server em vez de gerar/carregar o mundo |
+| `ENKI_SKY=path.png` | `assets/sky/kenney/Skyboxes/skybox-day.png` | panorama equiretangular do céu (o gradiente procedural é o fallback) |
 | `--radius N` | 2 | chunks ao redor do spawn ao conectar |
 
 Cada mundo grava os mapas na própria pasta, com um `info.txt` dos parâmetros:
