@@ -314,11 +314,11 @@ fn blob(m: &mut Mesh, center: [f32; 3], radius: f32, axis: [f32; 3], rng: &mut R
         [0usize, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1],
         [5, 2, 1], [5, 3, 2], [5, 4, 3], [5, 1, 4],
     ];
-    // alonga no eixo do galho e deforma cada raio
-    let elong = rng.range(1.2, 1.8);
+    // alonga de leve no eixo do galho: volume sobrepõe em vez de espetar
+    let elong = rng.range(0.95, 1.20);
     let mut p = [[0.0f32; 3]; 6];
     for (i, b) in oct.iter().enumerate() {
-        let k = radius * rng.range(0.75, 1.25);
+        let k = radius * rng.range(0.85, 1.12);
         p[i] = add(
             center,
             add(add(mul(u, b[0] * k), mul(w, b[1] * k * elong)), mul(v, b[2] * k)),
@@ -341,13 +341,6 @@ fn blob(m: &mut Mesh, center: [f32; 3], radius: f32, axis: [f32; 3], rng: &mut R
             m.idx.extend_from_slice(&[i0, i0 + 1, i0 + 2]);
         }
     }
-}
-
-/// Orçamento de sub-clusters por árvore: cresce com a altura e o pinheiro
-/// (cone estreito e alto) ganha um reforço para preencher a saia.
-fn cluster_budget(name: &str, h: f32) -> f32 {
-    let boost = if name.starts_with("Pine") { 2.2 } else { 1.0 };
-    ((18.0 + h * 2.2) * boost).clamp(18.0, 140.0)
 }
 
 /// Sub-clusters por galho e inclinação, por espécie.
@@ -484,12 +477,11 @@ fn frond(m: &mut Mesh, at: [f32; 3], dir0: [f32; 3], len: f32, rng: &mut Rng) {
 
 /// Fio caído (salgueiro): galho fino pendente com folíolos ao longo.
 fn strand(m: &mut Mesh, at: [f32; 3], len: f32, rng: &mut Rng) {
-    let segs = 5;
+    let segs = 3;
     let mut p = at;
     let mut dir = norm([rng.range(-0.35, 0.35), -1.0, rng.range(-0.35, 0.35)]);
     for _ in 0..segs {
         let q = add(p, mul(dir, len / segs as f32));
-        tube(m, p, q, 0.02, 0.015, 3);
         let side = norm(cross(dir, [0.0, 0.0, 1.0]));
         let mid = mul(add(p, q), 0.5);
         for sgn in [-1.0f32, 1.0] {
@@ -549,33 +541,42 @@ fn spawn_foliage(
     out: &mut Grown,
     sil: &Silhouette,
     name: &str,
-    at: [f32; 3],
-    dir: [f32; 3],
+    from: [f32; 3],
+    to: [f32; 3],
     rc: f32,
     h: f32,
-    _age: f32,
     level: u32,
     rng: &mut Rng,
 ) {
+    // o cluster vive no segmento real do galho [from, to]
+    let span = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let seg_len = (span[0] * span[0] + span[1] * span[1] + span[2] * span[2])
+        .sqrt()
+        .max(0.05);
+    let dir = mul(span, 1.0 / seg_len);
     match sil.style {
         LeafStyle::Simple => {
             // sub-clusters volumétricos ao longo do galho - nunca um disco plano
             let (bunch, pitch) = cluster_style(name);
-            let n_sub = rng.range(bunch[0] as f32, bunch[1] as f32).round().max(1.0) as u32;
-            let budget = cluster_budget(name, h);
-            let sub_r = (rc * rc * h * 0.25 / budget).cbrt().max(0.04);
+            let n_sub = rng.range(bunch[0] as f32, bunch[1] as f32).round().max(2.0) as u32;
+            let base_r = if sil.has_trunk {
+                (rc * 0.14).clamp(0.18, 0.72)
+            } else {
+                (h * 0.18).clamp(0.08, 0.22)
+            };
             for i in 0..n_sub {
-                let t = (i as f32 + 0.6) / n_sub as f32;
-                // desvio lateral em 3D: Z nunca é zero (o plano é que virava panqueca)
-                let uz = if rng.next() < 0.5 {
-                    rng.range(-1.0, -0.35)
-                } else {
-                    rng.range(0.35, 1.0)
-                };
-                let off = [rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), uz];
-                let c = add(at, add(mul(dir, t * 1.1), mul(off, sub_r * 1.8)));
-                let axis = norm(add(add(dir, [0.0, pitch, 0.0]), mul(off, 0.25)));
-                blob(&mut out.mesh, c, sub_r, axis, rng);
+                let t = 0.25 + 0.75 * (i as f32 / (n_sub - 1).max(1) as f32);
+                let anchor = add(from, mul(span, t));
+                let jitter = [
+                    rng.range(-1.0, 1.0),
+                    rng.range(-0.6, 0.8),
+                    rng.range(-1.0, 1.0),
+                ];
+                // deslocamento curto: a madeira continua dentro do cluster
+                let c = add(anchor, mul(jitter, base_r * 0.45));
+                let r = base_r * rng.range(0.75, 1.15);
+                let axis = norm(add(dir, [0.0, pitch, 0.0]));
+                blob(&mut out.mesh, c, r, axis, rng);
                 out.leaves += 1;
             }
         }
@@ -592,7 +593,7 @@ fn spawn_foliage(
                     ang.sin() * radial + dir[2] * 0.3,
                 ]);
                 let len = rc.max(1.0) * rng.range(1.0, 1.4);
-                frond(&mut out.mesh, at, d0, len, rng);
+                frond(&mut out.mesh, to, d0, len, rng);
                 out.leaves += 1;
             }
         }
@@ -600,7 +601,7 @@ fn spawn_foliage(
             // salgueiro: fios caídos com folíolos
             let n = 2 + (level as f32 * 0.5) as u32;
             for _ in 0..n {
-                strand(&mut out.mesh, at, h * rng.range(0.35, 0.55), rng);
+                strand(&mut out.mesh, to, h * rng.range(0.35, 0.55), rng);
                 out.leaves += 1;
             }
         }
@@ -673,7 +674,12 @@ pub fn grow(
         let f = k as f32 / segs as f32;
         let step = h * 0.98 * wstep[k - 1];
         // tortuosidade integrada: o tronco curva, não teleporta a cada nó
-        let yaw = rng.range(0.0, std::f32::consts::TAU);
+        // palmeira arqueia numa direção só; as outras sorteiam o rumo do nó
+        let yaw = if name == "PalmTree" {
+            0.6
+        } else {
+            rng.range(0.0, std::f32::consts::TAU)
+        };
         let bend = a.tort.to_radians() * 0.35 * (0.6 + age / 120.0);
         tdir = norm(add(tdir, [yaw.cos() * bend, 0.0, yaw.sin() * bend]));
         let p = add(prev, mul(tdir, step));
@@ -790,32 +796,45 @@ pub fn grow(
                     * eta.powi(level as i32)
                     * env_f
                     * rng.range(0.80, 1.18);
+                // a base do galho abre para fora: zera a vertical do pai
+                let flat = norm([tdir[0], 0.0, tdir[2]]);
+                let flat = if flat[0].abs() + flat[2].abs() < 1e-3 {
+                    [ang.cos(), 0.0, ang.sin()]
+                } else {
+                    flat
+                };
                 let dir = norm(add(
-                    mul(tdir, 0.35),
+                    mul(flat, 0.35),
                     [ang.cos() * radial, up, ang.sin() * radial],
                 ));
                 let to = add(tip, mul(dir, len));
                 tube(&mut out.mesh, tip, to, rr, rr * 0.6, sides);
                 out.branches += 1;
                 next.push((to, rr * 0.6, dir));
-                // guarda as pontas dos dois últimos níveis para a folhagem
+                // guarda os segmentos dos dois últimos níveis para a folhagem
                 if level + 1 >= levels.saturating_sub(1) {
-                    canopy.push((to, dir, level));
+                    canopy.push((tip, to, level));
                 }
             }
         }
         tips = next;
     }
-    // folhagem: sub-clusters volumétricos nas pontas de k>=1 (não só no último
-    // nível) - é isso que fecha os buracos entre os andares
+    // folhagem: sub-clusters volumétricos nos segmentos de k>=1 (não só no
+    // último nível) - é isso que fecha os buracos entre os andares. A escolha
+    // é probabilística (sem buracos regulares) com alvo de ~60 clusters.
     out.wood = out.mesh.idx.len();
-    let budget = cluster_budget(name, h);
-    let stride = (canopy.len() as f32 / (budget / 6.0).max(2.0)).ceil().max(1.0) as usize;
-    for (i, (tip, dir, level)) in canopy.iter().copied().enumerate() {
-        if sil.style == LeafStyle::Simple && i % stride != 0 {
+    // alvo cresce com a árvore: jovem rala, adulta cheia (pinheiro um pouco mais)
+    let target = ((30.0 + h * 2.5) * if whorl { 1.2 } else { 1.0 }).clamp(30.0, 110.0);
+    let keep = if canopy.is_empty() {
+        0.0
+    } else {
+        (target / 5.0 / canopy.len() as f32).clamp(0.02, 1.0)
+    };
+    for (from, to, level) in canopy.iter().copied() {
+        if sil.style == LeafStyle::Simple && rng.next() > keep {
             continue;
         }
-        spawn_foliage(&mut out, &sil, name, tip, dir, rc, h, age, level, &mut rng);
+        spawn_foliage(&mut out, &sil, name, from, to, rc, h, level, &mut rng);
     }
     out
 }
