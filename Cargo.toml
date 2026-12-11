@@ -7,9 +7,14 @@ edition = "2021"
 name = "enki"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = ["render"]
+# o render 3D só é compilado quando pedido (o servidor usa só a lib do mundo)
+render = ["dep:winit"]
+
 [dependencies]
 wgpu = "31"
-winit = "0.30"
+winit = { version = "0.30", optional = true }
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 

@@ -7,5 +7,6 @@
 pub mod maps;
 pub mod native;
 pub mod persist;
+#[cfg(feature = "render")]
 pub mod render;
 pub mod terrain;

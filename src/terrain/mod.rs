@@ -365,3 +365,27 @@ pub fn generate(p: &Params) -> World {
     progress(1.0, "biomas");
     World { color, ..w }
 }
+
+/// Ponto inicial: célula seca, plana e dentro da forma, perto do centro.
+pub fn find_spawn(w: &World) -> (f32, f32) {
+    let c = w.world * 0.5;
+    let cs = w.cell_size();
+    let max_r = w.world * 0.45;
+    let mut r = 0.0f32;
+    while r <= max_r {
+        let steps = if r == 0.0 { 1 } else { ((r / (cs * 3.0)).ceil() as usize * 6).max(8) };
+        for s in 0..steps {
+            let a = s as f32 / steps as f32 * std::f32::consts::TAU;
+            let (x, z) = (c + r * a.cos(), c + r * a.sin());
+            let i = ((x / cs).round() as usize).min(w.n - 1);
+            let j = ((z / cs).round() as usize).min(w.n - 1);
+            let k = w.idx(i, j);
+            let h = w.height[k];
+            if w.mask[k] == 1 && h > w.sea + 3.0 && h < 250.0 && w.water[k] <= h + 0.05 && w.river[k] < 0.02 && w.slope(i, j) < 0.25 {
+                return (x, z);
+            }
+        }
+        r += cs * 6.0;
+    }
+    (c, c)
+}
