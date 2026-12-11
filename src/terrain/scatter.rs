@@ -225,18 +225,92 @@ fn slope_mask(slope: f32, max: f32) -> f32 {
     1.0 - t * t * (3.0 - 2.0 * t)
 }
 
-/// Aptidão (0..1) de uma célula para uma espécie.
-fn suitability(s: &Species, t: f32, h: f32, alt: f32, slope: f32, wet: bool) -> f32 {
-    if s.wet && !wet {
+/// Linha das árvores (m acima do mar): acima disso nenhuma árvore nasce.
+const TIMBERLINE: f32 = 3400.0;
+
+/// Aptidão (0..1) de uma célula para uma espécie. `dist_agua` em metros.
+fn suitability(s: &Species, t: f32, h: f32, alt: f32, slope: f32, dist_agua: f32) -> f32 {
+    if s.kind == Kind::Tree && alt > TIMBERLINE {
         return 0.0;
     }
-    if slope > s.slope {
-        return 0.0;
-    }
+    // inclinação: ideal até 55% do máximo, morre suavemente até o máximo
+    let p_slope = 1.0 - smoothstep(s.slope * 0.55, s.slope, slope);
+    // água: espécie de margem só perto; as outras têm um leve pico perto do rio
+    let p_agua = if s.wet {
+        1.0 - smoothstep(5.0, 20.0, dist_agua)
+    } else {
+        1.0 + 0.30 * (-(dist_agua * dist_agua) / (2.0 * 90.0 * 90.0)).exp()
+    };
     band(t, s.t.0, s.t.1, 0.12)
         * band(h, s.h.0, s.h.1, 0.12)
         * band(alt, s.alt.0, s.alt.1, 350.0)
-        * slope_mask(slope, s.slope)
+        * p_slope
+        * p_agua
+}
+
+#[inline]
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Distância (m) até a água mais próxima: transformada de distância chamfer
+/// (3-4) em duas passadas, a partir de mar, rio e lago.
+fn water_distance(w: &World) -> Vec<f32> {
+    let n = w.n;
+    let nn = n * n;
+    let mut d = vec![f32::MAX; nn];
+    for k in 0..nn {
+        if w.height[k] <= w.sea + 0.5 || w.water[k] > w.height[k] + 0.05 || w.river[k] > 0.02 {
+            d[k] = 0.0;
+        }
+    }
+    let cs = w.cell_size();
+    let (o, dg) = (cs, cs * std::f32::consts::SQRT_2);
+    for j in 0..n {
+        for i in 0..n {
+            let k = j * n + i;
+            let mut v = d[k];
+            if i > 0 {
+                v = v.min(d[k - 1] + o);
+            }
+            if j > 0 {
+                v = v.min(d[k - n] + o);
+                if i > 0 {
+                    v = v.min(d[k - n - 1] + dg);
+                }
+                if i + 1 < n {
+                    v = v.min(d[k - n + 1] + dg);
+                }
+            }
+            d[k] = v;
+        }
+    }
+    for j in (0..n).rev() {
+        for i in (0..n).rev() {
+            let k = j * n + i;
+            let mut v = d[k];
+            if i + 1 < n {
+                v = v.min(d[k + 1] + o);
+            }
+            if j + 1 < n {
+                v = v.min(d[k + n] + o);
+                if i + 1 < n {
+                    v = v.min(d[k + n + 1] + dg);
+                }
+                if i > 0 {
+                    v = v.min(d[k + n - 1] + dg);
+                }
+            }
+            d[k] = v;
+        }
+    }
+    for v in d.iter_mut() {
+        if *v == f32::MAX {
+            *v = 1.0e6;
+        }
+    }
+    d
 }
 
 /// Distância mínima (m) entre dois props do mesmo tipo (Poisson disk).
@@ -295,6 +369,7 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
     let grove_f = Fbm { octaves: 3, lacunarity: 2.0, gain: 0.6 };
     let cs = w.cell_size() * stride as f32;
     let seed = p.seed.wrapping_mul(0x9e37_79b1);
+    let wdist = water_distance(w);
     let mut out = Vec::new();
     let mut spacing = Spacing::new();
     let mut j = 0usize;
@@ -315,19 +390,21 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
             let alt = h - w.sea;
             let slope = w.slope(i, j);
             let (x, z) = w.pos(i, j);
-            // manchas de vegetação: bosques em vez de distribuição uniforme
-            let grove = 0.5 + 0.5 * noise.fbm(x / grove_scale + 11.0, z / grove_scale + 7.0, grove_f);
-            let wet = near_water(w, i, j);
+            // manchas de vegetação com contraste: >0.6 floresta fechada,
+            // <0.3 clareira de verdade
+            let raw = 0.5 + 0.5 * noise.fbm(x / grove_scale + 11.0, z / grove_scale + 7.0, grove_f);
+            let grove = 0.22 + 0.78 * smoothstep(0.28, 0.72, raw);
+            let dist_agua = wdist[k];
             let t = w.temp[k];
             let hm = w.humid[k];
 
             // vegetação: mais densa no úmido (selva), rala no seco; máscara fBm
-            let veg = tun().scatter_veg * grove * (0.45 + 1.15 * hm) * slope_mask(slope, 2.2);
+            let veg = tun().scatter_veg * grove * (0.55 + 0.95 * hm) * slope_mask(slope, 2.2);
             let r = hash01(k as u32 ^ seed);
             if r < veg {
-                if let Some(id) = pick(t, hm, alt, slope, wet, false, k, seed) {
+                if let Some(id) = pick(t, hm, alt, slope, dist_agua, false, k, seed) {
                     if let Some(q) = place(x, z, h, cs, id, k, seed) {
-                        let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, wet);
+                        let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, dist_agua);
                         if spacing.ok(q.x, q.z, species_kind(id), fit) {
                             out.push(q);
                         }
@@ -338,9 +415,9 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
             let ani = tun().scatter_animal * slope_mask(slope, 0.9) * (0.4 + 0.8 * grove);
             let ra = hash01(k as u32 ^ seed ^ 0x85eb_ca6b);
             if ra < ani {
-                if let Some(id) = pick(t, hm, alt, slope, wet, true, k, seed) {
+                if let Some(id) = pick(t, hm, alt, slope, dist_agua, true, k, seed) {
                     if let Some(q) = place(x, z, h, cs, id, k, seed) {
-                        let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, wet);
+                        let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, dist_agua);
                         if spacing.ok(q.x, q.z, species_kind(id), fit) {
                             out.push(q);
                         }
@@ -368,14 +445,14 @@ fn place(x: f32, z: f32, h: f32, cs: f32, id: u16, k: usize, seed: u32) -> Optio
 }
 
 /// Roleta determinística por aptidão entre as espécies de uma categoria.
-fn pick(t: f32, h: f32, alt: f32, slope: f32, wet: bool, animal: bool, k: usize, seed: u32) -> Option<u16> {
+fn pick(t: f32, h: f32, alt: f32, slope: f32, dist_agua: f32, animal: bool, k: usize, seed: u32) -> Option<u16> {
     let mut total = 0.0f32;
     let mut weights = [0.0f32; 64];
     for (id, s) in SPECIES.iter().enumerate() {
         if (s.kind == Kind::Animal) != animal {
             continue;
         }
-        let wgt = s.weight * suitability(s, t, h, alt, slope, wet);
+        let wgt = s.weight * suitability(s, t, h, alt, slope, dist_agua);
         weights[id] = wgt;
         total += wgt;
     }
@@ -394,22 +471,4 @@ fn pick(t: f32, h: f32, alt: f32, slope: f32, wet: bool, animal: bool, k: usize,
         }
     }
     None
-}
-
-/// Tem água (rio/lago/mar) em algum vizinho?
-fn near_water(w: &World, i: usize, j: usize) -> bool {
-    let n = w.n;
-    for dj in -1i32..=1 {
-        for di in -1i32..=1 {
-            let (ii, jj) = (i as i32 + di, j as i32 + dj);
-            if ii < 0 || jj < 0 || ii >= n as i32 || jj >= n as i32 {
-                continue;
-            }
-            let k = jj as usize * n + ii as usize;
-            if w.water[k] > w.height[k] + 0.05 {
-                return true;
-            }
-        }
-    }
-    false
 }
