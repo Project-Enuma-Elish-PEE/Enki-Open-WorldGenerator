@@ -36,9 +36,9 @@ pub fn height(h_max: f32, a: f32, d: f32, b: f32) -> f32 {
     h_max * (1.0 - (-a * d.powf(b)).exp())
 }
 
-/// Raio de copa: R_c = c · D^d · (1,15 − 0,35 · viz).
-pub fn crown_radius(c: f32, d: f32, d_diam: f32, viz: f32) -> f32 {
-    c * d_diam.powf(d) * (1.15 - 0.35 * viz)
+/// Raio de copa: R_c = c · D^exp · (1,15 − 0,35 · viz).
+pub fn crown_radius(c: f32, exp: f32, diam: f32, viz: f32) -> f32 {
+    c * diam.powf(exp) * (1.15 - 0.35 * viz)
 }
 
 /// Altura da primeira perna (base da copa), limitada entre 8% e 78% de H.
@@ -165,6 +165,9 @@ pub fn archetype_for(name: &str) -> &'static Archetype {
         "CommonTree" => "tm_sec",
         "PalmTree" => "rb_cli",
         "Willow" => "rb_pio",
+        // arbusto tolera clima quente e seco (carvalho zerava fora do temperado)
+        "Bush" | "BushBerries" | "Plant" => "sv_pio",
+        "Cactus" => "sa_pio",
         _ => "tm_sec",
     };
     ARCHETYPES.iter().find(|a| a.id == id).unwrap_or(&ARCHETYPES[16])
@@ -327,10 +330,11 @@ fn blob(m: &mut Mesh, center: [f32; 3], radius: f32, axis: [f32; 3], rng: &mut R
         let bc = mul(add(b, c), 0.5);
         let ca = mul(add(c, a), 0.5);
         for t in [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]] {
-            let cen = mul(add(add(t[0], t[1]), t[2]), 1.0 / 3.0);
-            let n = norm([cen[0] - center[0], cen[1] - center[1], cen[2] - center[2]]);
             let i0 = m.pos.len() as u32;
             for q in t {
+                // normal radial suave (misturada com +Y): sem faceta estourada
+                let radial = norm([q[0] - center[0], q[1] - center[1], q[2] - center[2]]);
+                let n = norm(add(radial, [0.0, 0.45, 0.0]));
                 m.pos.push(q);
                 m.nrm.push(n);
             }
@@ -660,16 +664,19 @@ pub fn grow(
     let taper = (0.30 + 0.020 * age).clamp(0.30, 0.72);
     let mut trunk: Vec<([f32; 3], f32)> = Vec::new();
     let mut prev = [0.0f32, 0.0, 0.0];
+    let mut tdir = [0.0f32, 1.0, 0.0];
     // alturas dos nós irregulares: sem anéis periódicos no tronco
     let mut wstep: Vec<f32> = (0..segs).map(|_| rng.range(0.65, 1.35)).collect();
     let wsum: f32 = wstep.iter().sum::<f32>().max(1e-3);
     wstep.iter_mut().for_each(|w| *w /= wsum);
-    let mut z = 0.0f32;
     for k in 1..=segs {
         let f = k as f32 / segs as f32;
-        z += h * 0.98 * wstep[k - 1];
-        let tort = a.tort.to_radians() * rng.range(-1.0, 1.0) * (0.6 + age / 120.0);
-        let p = [tort.cos() * f * 0.8, z, tort.sin() * f * 0.8];
+        let step = h * 0.98 * wstep[k - 1];
+        // tortuosidade integrada: o tronco curva, não teleporta a cada nó
+        let yaw = rng.range(0.0, std::f32::consts::TAU);
+        let bend = a.tort.to_radians() * 0.35 * (0.6 + age / 120.0);
+        tdir = norm(add(tdir, [yaw.cos() * bend, 0.0, yaw.sin() * bend]));
+        let p = add(prev, mul(tdir, step));
         let r0 = trunk_r * (1.0 - taper * (k - 1) as f32 / segs as f32);
         let r1 = trunk_r * (1.0 - taper * f);
         // base alargada (sapopema) nos primeiros metros de árvores adultas
@@ -729,6 +736,10 @@ pub fn grow(
     };
     let rho0 = (hb / h).clamp(0.0, 0.95);
     let mut branch_no = 0u32;
+    let mut node_no = 0u32;
+    // pontas dos dois últimos níveis: a copa inteira, não só a tampa
+    let mut canopy: Vec<([f32; 3], [f32; 3], u32)> = Vec::new();
+    let whorl = name.starts_with("Pine");
     for level in 0..levels {
         let p_fork = fork_prob(a.delta, level);
         // nº de filhos vem do arquétipo (codominante), sem inflar com a idade:
@@ -739,10 +750,18 @@ pub fn grow(
         let sides = if level == 0 { 5 } else { 4 };
         let mut next = Vec::new();
         for (tip, r, tdir) in tips.iter().copied() {
+            node_no += 1;
             let rho = (tip[1] / h).clamp(0.0, 1.0);
             let env_f = envelope(env, rho, rho0);
-            // gatilho de bifurcação: às vezes abre um filho a menos
-            let kids = if rng.next() < p_fork { n } else { n.saturating_sub(1).max(2) };
+            // pinheiro: no nível 0 cada altura abre uma roda de 4..5 galhos;
+            // nos demais níveis fica em 2 filhos
+            let kids = if whorl && level == 0 {
+                (4 + (rng.next() * 2.0) as u32).clamp(4, 5)
+            } else if rng.next() < p_fork {
+                n
+            } else {
+                n.saturating_sub(1).max(2)
+            };
             // da Vinci: p_i normalizado, r_i = r · p_i^(1/α)
             let weights: Vec<f32> = (0..kids).map(|_| 1.0 + 0.15 * rng.next()).collect();
             let sum: f32 = weights.iter().sum();
@@ -753,7 +772,9 @@ pub fn grow(
                 let ang = match a.phyllotaxis {
                     "espiral" | "coroa" => branch_no as f32 * 2.399_963_2,
                     "verticilo" => {
-                        b as f32 * std::f32::consts::TAU / kids as f32 + level as f32 * 0.7
+                        b as f32 * std::f32::consts::TAU / kids as f32
+                            + level as f32 * 0.7
+                            + node_no as f32 * 0.9
                     }
                     _ => branch_no as f32 * std::f32::consts::PI,
                 };
@@ -762,21 +783,13 @@ pub fn grow(
                 let up = (theta.cos() + g_trop - sil.droop * (level as f32 + 1.0) * 0.18)
                     .clamp(-0.65, 1.0);
                 let radial = (1.0 - up * up).max(0.0).sqrt();
-                // abertura da espécie: cone do pinheiro alarga, carvalho espalha
-                let spread = if name.starts_with("Pine") {
-                    1.7
-                } else if name == "CommonTree" {
-                    1.25
-                } else if name == "Willow" {
-                    1.15
-                } else {
-                    1.0
-                };
-                let len = h * 0.20
+                // alcance amarrado ao raio da copa: o esqueleto respeita a
+                // silhueta em vez de brigar com ela
+                let base_reach = if sil.has_trunk { rc * 0.62 } else { h * 0.55 };
+                let len = base_reach
                     * eta.powi(level as i32)
                     * env_f
-                    * spread
-                    * rng.range(0.75, 1.2);
+                    * rng.range(0.80, 1.18);
                 let dir = norm(add(
                     mul(tdir, 0.35),
                     [ang.cos() * radial, up, ang.sin() * radial],
@@ -785,19 +798,24 @@ pub fn grow(
                 tube(&mut out.mesh, tip, to, rr, rr * 0.6, sides);
                 out.branches += 1;
                 next.push((to, rr * 0.6, dir));
+                // guarda as pontas dos dois últimos níveis para a folhagem
+                if level + 1 >= levels.saturating_sub(1) {
+                    canopy.push((to, dir, level));
+                }
             }
         }
         tips = next;
     }
-    // folhagem: sub-clusters volumétricos espalhados pelas pontas terminais
+    // folhagem: sub-clusters volumétricos nas pontas de k>=1 (não só no último
+    // nível) - é isso que fecha os buracos entre os andares
     out.wood = out.mesh.idx.len();
     let budget = cluster_budget(name, h);
-    let stride = (tips.len() as f32 / (budget / 6.0).max(2.0)).ceil().max(1.0) as usize;
-    for (i, (tip, _, dir)) in tips.iter().copied().enumerate() {
+    let stride = (canopy.len() as f32 / (budget / 6.0).max(2.0)).ceil().max(1.0) as usize;
+    for (i, (tip, dir, level)) in canopy.iter().copied().enumerate() {
         if sil.style == LeafStyle::Simple && i % stride != 0 {
             continue;
         }
-        spawn_foliage(&mut out, &sil, name, tip, dir, rc, h, age, levels.saturating_sub(1), &mut rng);
+        spawn_foliage(&mut out, &sil, name, tip, dir, rc, h, age, level, &mut rng);
     }
     out
 }
@@ -845,6 +863,9 @@ mod tests {
         // clima incompatível = sem árvore
         let none = grow(a, "CommonTree", 0.02, 0.5, 0.5, 0.9, 90.0, 7);
         assert!(none.mesh.idx.is_empty());
+        // aos 43 anos a copa volumétrica fica abaixo do teto de triângulos
+        let m = grow(a, "CommonTree", 0.75, 0.8, 0.5, 0.9, 43.0, 7);
+        assert!(m.mesh.idx.len() < 12_000, "{} índices", m.mesh.idx.len());
     }
 
     #[test]
