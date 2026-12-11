@@ -12,3 +12,4 @@ pub mod persist;
 #[cfg(feature = "render")]
 pub mod render;
 pub mod terrain;
+pub mod tree;
