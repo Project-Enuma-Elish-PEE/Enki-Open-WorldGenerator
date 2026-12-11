@@ -183,6 +183,45 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Esqueleto de ramificação por arquétipo:
+/// (K_max, n_filhos, θ_base°, Δθ°, g_trop, η, envelope).
+fn skeleton(a: &Archetype) -> (u32, u32, f32, f32, f32, f32, &'static str) {
+    match a.id {
+        "tr_pio" => (3, 2, 48.0, 6.0, 0.04, 0.58, "guarda"),
+        "tr_sec" => (4, 2, 44.0, 8.0, 0.03, 0.62, "cupula"),
+        "tr_cli" => (5, 3, 42.0, 7.0, 0.05, 0.64, "guarda"),
+        "sv_pio" => (3, 2, 52.0, 10.0, 0.02, 0.60, "cupula"),
+        "sv_sec" => (4, 2, 56.0, 10.0, -0.01, 0.65, "cupula"),
+        "sv_cli" => (4, 2, 50.0, 9.0, 0.02, 0.64, "guarda"),
+        "sa_pio" => (4, 2, 54.0, 10.0, 0.01, 0.62, "guarda"),
+        "sa_sec" => (4, 2, 48.0, 8.0, 0.02, 0.60, "cupula"),
+        "sa_cli" => (5, 3, 62.0, 9.0, -0.02, 0.68, "guarda"),
+        "rb_pio" => (4, 2, 40.0, 8.0, -0.08, 0.60, "cupula"),
+        "rb_sec" => (4, 2, 28.0, 6.0, 0.08, 0.56, "coluna"),
+        "rb_cli" => (0, 0, 55.0, 0.0, -0.12, 0.00, "guarda"),
+        "md_pio" => (3, 2, 50.0, 6.0, 0.03, 0.58, "guarda"),
+        "md_sec" => (4, 2, 58.0, 10.0, 0.00, 0.64, "cupula"),
+        "md_cli" => (5, 2, 50.0, 8.0, 0.02, 0.64, "cupula"),
+        "tm_pio" => (4, 2, 38.0, 7.0, -0.04, 0.56, "coluna"),
+        "tm_sec" => (5, 3, 52.0, 8.0, 0.02, 0.64, "cupula"),
+        "tm_cli" => (5, 2, 46.0, 7.0, 0.03, 0.62, "cupula"),
+        "bo_pio" => (4, 2, 36.0, 6.0, 0.05, 0.56, "coluna"),
+        "bo_sec" => (3, 2, 56.0, 5.0, 0.02, 0.54, "guarda"),
+        _ => (3, 2, 68.0, 4.0, -0.06, 0.50, "cone"), // bo_cli
+    }
+}
+
+/// Envelope de comprimento do ramo ao longo da altura relativa ρ.
+fn envelope(kind: &str, rho: f32, rho0: f32) -> f32 {
+    let q = ((rho - rho0) / (1.0 - rho0).max(1e-3)).clamp(0.0, 1.0);
+    match kind {
+        "cone" => (1.0 - 0.78 * rho).max(0.15),
+        "cupula" => 0.45 + 0.55 * (std::f32::consts::PI * q).sin(),
+        "guarda" => 0.35 + 0.65 * q.powf(0.65),
+        _ => 0.65 + 0.35 * (std::f32::consts::PI * q).sin(),
+    }
+}
+
 // ------------------------------------------------------------------ malha
 use crate::obj::Mesh;
 
@@ -314,14 +353,19 @@ pub fn grow(a: &Archetype, temp01: f32, humid: f32, stage: f32, light: f32, age:
         prev = p;
     }
 
-    // níveis de galho crescem com a idade
-    let levels = (1 + (age / 12.0) as u32).clamp(1, 4);
+    // esqueleto do arquétipo: níveis, filhos, ângulo, tropismo, envelope
+    let (k_max, n_filhos, th_base, dth, g_trop, eta, env) = skeleton(a);
+    // níveis: jovem abre menos que o máximo do arquétipo
+    let levels = ((k_max as f32 * (0.45 + age / 110.0)).round() as u32).clamp(1, k_max.max(1));
+    let rho0 = (hb / h).clamp(0.0, 0.95);
     let mut tips = vec![(prev, trunk_r * 0.7)];
     for level in 0..levels {
         let p_fork = fork_prob(a.delta, level);
-        // galhos por bifurcação crescem com a idade (e com a chance de bifurcar):
-        // árvore jovem abre 2, adulta chega a 5
-        let n = (2 + (p_fork * (1.0 + age * 0.02)) as u32).clamp(2, 5);
+        // nº de filhos vem do arquétipo (codominante) e cresce um pouco com a idade
+        let n = (n_filhos.max(2) + (age > 40.0) as u32 + (age > 90.0) as u32).clamp(2, 5);
+        let theta = (th_base + dth * level as f32).to_radians();
+        let rho = (tips.iter().map(|(t, _)| t[1]).sum::<f32>() / tips.len().max(1) as f32 / h).clamp(0.0, 1.0);
+        let env_f = envelope(env, rho, rho0);
         let mut next = Vec::new();
         for (tip, r) in tips.iter().copied() {
             let radii: Vec<f32> = (0..n).map(|_| r * rng.range(0.55, 0.8)).collect();
@@ -334,9 +378,14 @@ pub fn grow(a: &Archetype, temp01: f32, humid: f32, stage: f32, light: f32, age:
                     "verticilo" => b as f32 * std::f32::consts::TAU / n as f32,
                     _ => (level + b as u32) as f32 * std::f32::consts::PI,
                 };
-                let up = 0.55 + 0.35 * rng.next();
-                let len = h * 0.18 * (1.0 - level as f32 * 0.18) * rng.range(0.7, 1.2);
-                let dir = norm([ang.cos() * (1.0 - up).sqrt(), up, ang.sin() * (1.0 - up).sqrt()]);
+                // direção: ângulo θ com a vertical, tropismo puxando para cima
+                let up = (theta.cos() + g_trop).clamp(0.15, 1.0);
+                let radial = (1.0 - up * up).max(0.0).sqrt();
+                let len = h * 0.20
+                    * eta.powi(level as i32)
+                    * env_f
+                    * rng.range(0.75, 1.2);
+                let dir = norm([ang.cos() * radial, up, ang.sin() * radial]);
                 let to = add(tip, mul(dir, len));
                 tube(&mut out.mesh, tip, to, *rr, *rr * 0.6, 5);
                 out.branches += 1;
