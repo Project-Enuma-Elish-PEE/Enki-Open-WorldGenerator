@@ -254,61 +254,87 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Distância (m) até a água mais próxima: transformada de distância chamfer
-/// (3-4) em duas passadas, a partir de mar, rio e lago.
+/// Transformada de distância 1D exata (Felzenszwalb-Huttenlocher): envelope
+/// inferior de parábolas, O(n). `f` entra com 0 nas fontes e INF no resto e
+/// sai com a distância ao quadrado.
+fn edt_1d(f: &mut [f32]) {
+    const INF: f32 = 1.0e18;
+    let n = f.len();
+    if n == 0 {
+        return;
+    }
+    let mut d = vec![0.0f32; n];
+    let mut v = vec![0usize; n];
+    let mut z = vec![0.0f32; n + 1];
+    let mut k = 0usize;
+    v[0] = 0;
+    z[0] = -INF;
+    z[1] = INF;
+    for q in 1..n {
+        let q2 = (q * q) as f32;
+        let mut s = (f[q] + q2 - (f[v[k]] + (v[k] * v[k]) as f32)) / (2.0 * q as f32 - 2.0 * v[k] as f32);
+        while s <= z[k] {
+            k -= 1;
+            s = (f[q] + q2 - (f[v[k]] + (v[k] * v[k]) as f32)) / (2.0 * q as f32 - 2.0 * v[k] as f32);
+        }
+        k += 1;
+        v[k] = q;
+        z[k] = s;
+        z[k + 1] = INF;
+    }
+    k = 0;
+    for q in 0..n {
+        while z[k + 1] < q as f32 {
+            k += 1;
+        }
+        let dq = q as f32 - v[k] as f32;
+        d[q] = dq * dq + f[v[k]];
+    }
+    f.copy_from_slice(&d);
+}
+
+/// Distância (m) até a água mais próxima (mar, rio ou lago): EDT exata 2D
+/// (linhas e depois colunas), paralela por linhas/colunas.
 fn water_distance(w: &World) -> Vec<f32> {
     let n = w.n;
     let nn = n * n;
-    let mut d = vec![f32::MAX; nn];
+    let mut d = vec![1.0e18f32; nn];
     for k in 0..nn {
         if w.height[k] <= w.sea + 0.5 || w.water[k] > w.height[k] + 0.05 || w.river[k] > 0.02 {
             d[k] = 0.0;
         }
     }
-    let cs = w.cell_size();
-    let (o, dg) = (cs, cs * std::f32::consts::SQRT_2);
-    for j in 0..n {
+    // passada nas linhas
+    std::thread::scope(|s| {
+        for row in d.chunks_mut(n) {
+            s.spawn(move || edt_1d(row));
+        }
+    });
+    // passada nas colunas (coleta, transforma, devolve) em paralelo
+    let d = std::sync::Mutex::new(d);
+    std::thread::scope(|s| {
         for i in 0..n {
-            let k = j * n + i;
-            let mut v = d[k];
-            if i > 0 {
-                v = v.min(d[k - 1] + o);
-            }
-            if j > 0 {
-                v = v.min(d[k - n] + o);
-                if i > 0 {
-                    v = v.min(d[k - n - 1] + dg);
+            let d = &d;
+            s.spawn(move || {
+                let mut col = vec![0.0f32; n];
+                {
+                    let g = d.lock().unwrap();
+                    for (j, c) in col.iter_mut().enumerate() {
+                        *c = g[j * n + i];
+                    }
                 }
-                if i + 1 < n {
-                    v = v.min(d[k - n + 1] + dg);
+                edt_1d(&mut col);
+                let mut g = d.lock().unwrap();
+                for (j, c) in col.iter().enumerate() {
+                    g[j * n + i] = *c;
                 }
-            }
-            d[k] = v;
+            });
         }
-    }
-    for j in (0..n).rev() {
-        for i in (0..n).rev() {
-            let k = j * n + i;
-            let mut v = d[k];
-            if i + 1 < n {
-                v = v.min(d[k + 1] + o);
-            }
-            if j + 1 < n {
-                v = v.min(d[k + n] + o);
-                if i + 1 < n {
-                    v = v.min(d[k + n + 1] + dg);
-                }
-                if i > 0 {
-                    v = v.min(d[k + n - 1] + dg);
-                }
-            }
-            d[k] = v;
-        }
-    }
+    });
+    let mut d = d.into_inner().unwrap();
+    let cs = w.cell_size();
     for v in d.iter_mut() {
-        if *v == f32::MAX {
-            *v = 1.0e6;
-        }
+        *v = v.sqrt() * cs;
     }
     d
 }
@@ -328,12 +354,22 @@ fn min_dist(kind: Kind) -> f32 {
 /// mesmo tipo perto demais. A ordem de chegada é determinística.
 struct Spacing {
     cell: f32,
-    grid: HashMap<(i32, i32), Vec<(f32, f32, Kind)>>,
+    gw: usize,
+    grid: Vec<Vec<(f32, f32, Kind)>>,
 }
 
 impl Spacing {
-    fn new() -> Self {
-        Self { cell: 48.0, grid: HashMap::new() }
+    fn new(world: f32) -> Self {
+        let cell = 24.0;
+        let gw = (world / cell).ceil() as usize + 2;
+        Self { cell, gw, grid: vec![Vec::new(); gw * gw] }
+    }
+
+    #[inline]
+    fn slot(&self, x: f32, z: f32) -> usize {
+        let gx = ((x / self.cell).floor() as i32).clamp(0, self.gw as i32 - 1) as usize;
+        let gz = ((z / self.cell).floor() as i32).clamp(0, self.gw as i32 - 1) as usize;
+        gz * self.gw + gx
     }
 
     /// `fit` (0..1) = aptidão × máscara de densidade: onde é alto o raio
@@ -341,24 +377,31 @@ impl Spacing {
     fn ok(&mut self, x: f32, z: f32, kind: Kind, fit: f32) -> bool {
         let d = min_dist(kind) * (1.55 - 1.05 * fit.clamp(0.0, 1.0));
         let r = (d / self.cell).ceil() as i32;
-        let (cx, cz) = ((x / self.cell).floor() as i32, (z / self.cell).floor() as i32);
+        let gx = ((x / self.cell).floor() as i32).clamp(0, self.gw as i32 - 1);
+        let gz = ((z / self.cell).floor() as i32).clamp(0, self.gw as i32 - 1);
         for dz in -r..=r {
+            let zz = gz + dz;
+            if zz < 0 || zz >= self.gw as i32 {
+                continue;
+            }
             for dx in -r..=r {
-                if let Some(list) = self.grid.get(&(cx + dx, cz + dz)) {
-                    for &(px, pz, k) in list {
-                        if k == kind && (px - x) * (px - x) + (pz - z) * (pz - z) < d * d {
-                            return false;
-                        }
+                let xx = gx + dx;
+                if xx < 0 || xx >= self.gw as i32 {
+                    continue;
+                }
+                for &(px, pz, k) in &self.grid[zz as usize * self.gw + xx as usize] {
+                    if k == kind && (px - x) * (px - x) + (pz - z) * (pz - z) < d * d {
+                        return false;
                     }
                 }
             }
         }
-        self.grid.entry((cx, cz)).or_default().push((x, z, kind));
+        let i = self.slot(x, z);
+        self.grid[i].push((x, z, kind));
         true
     }
 }
 
-// ------------------------------------------------------------------ scatter
 /// Distribui props pelo mundo: uma amostra a cada `stride` células decide por
 /// hash se tenta algo, a máscara de fBm modula a densidade, a espécie sai por
 /// aptidão e o Poisson disk cuida do espaçamento.
@@ -369,11 +412,67 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
     let grove_f = Fbm { octaves: 3, lacunarity: 2.0, gain: 0.6 };
     let cs = w.cell_size() * stride as f32;
     let seed = p.seed.wrapping_mul(0x9e37_79b1);
+    let dbg = std::env::var_os("DBG_TIME").is_some();
+    let t_all = std::time::Instant::now();
     let wdist = water_distance(w);
+    if dbg {
+        eprintln!("[scatter] água {:.2}s", t_all.elapsed().as_secs_f32());
+    }
+
+    // fase 1 (paralela por faixas de linhas): candidatos na ordem global
+    let threads = std::thread::available_parallelism().map_or(1, |v| v.get()).clamp(1, 16);
+    let rows = (((w.n + threads - 1) / threads).div_ceil(stride)) * stride;
+    let bands: Vec<Vec<(Prop, f32)>> = std::thread::scope(|s| {
+        let mut hs = Vec::new();
+        let mut j0 = 0;
+        while j0 < w.n {
+            let j1 = (j0 + rows).min(w.n);
+            let wdist = &wdist;
+            let noise = &noise;
+            hs.push(s.spawn(move || {
+                let mut out = Vec::new();
+                candidates(w, wdist, noise, grove_f, grove_scale, stride, cs, seed, j0, j1, &mut out);
+                out
+            }));
+            j0 = j1;
+        }
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+
+    if dbg {
+        eprintln!("[scatter] candidatos {:.2}s ({} no total)", t_all.elapsed().as_secs_f32(), bands.iter().map(|b| b.len()).sum::<usize>());
+    }
+    // fase 2 (sequencial, determinística): Poisson disk na ordem global
+    let mut spacing = Spacing::new(w.world);
     let mut out = Vec::new();
-    let mut spacing = Spacing::new();
-    let mut j = 0usize;
-    while j < w.n {
+    for (q, fit) in bands.into_iter().flatten() {
+        if spacing.ok(q.x, q.z, species_kind(q.species), fit) {
+            out.push(q);
+        }
+    }
+    if dbg {
+        eprintln!("[scatter] poisson {:.2}s ({} aceitos) · total {:.2}s", t_all.elapsed().as_secs_f32(), out.len(), t_all.elapsed().as_secs_f32());
+    }
+    out
+}
+
+/// Gera os candidatos de uma faixa de linhas (só leitura do mundo).
+#[allow(clippy::too_many_arguments)]
+fn candidates(
+    w: &World,
+    wdist: &[f32],
+    noise: &Noise,
+    grove_f: Fbm,
+    grove_scale: f32,
+    stride: usize,
+    cs: f32,
+    seed: u32,
+    j0: usize,
+    j1: usize,
+    out: &mut Vec<(Prop, f32)>,
+) {
+    let mut j = j0;
+    while j < j1 {
         let mut i = 0usize;
         while i < w.n {
             let k = j * w.n + i;
@@ -403,12 +502,8 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
             let r = hash01(k as u32 ^ seed);
             if r < veg {
                 if let Some(id) = pick(t, hm, alt, slope, dist_agua, false, k, seed) {
-                    if let Some(q) = place(x, z, h, cs, id, k, seed) {
-                        let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, dist_agua);
-                        if spacing.ok(q.x, q.z, species_kind(id), fit) {
-                            out.push(q);
-                        }
-                    }
+                    let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, dist_agua);
+                    out.push((place(x, z, h, cs, id, k, seed), fit));
                 }
             }
             // animais: raros, presos a chão utilizável
@@ -416,32 +511,27 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
             let ra = hash01(k as u32 ^ seed ^ 0x85eb_ca6b);
             if ra < ani {
                 if let Some(id) = pick(t, hm, alt, slope, dist_agua, true, k, seed) {
-                    if let Some(q) = place(x, z, h, cs, id, k, seed) {
-                        let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, dist_agua);
-                        if spacing.ok(q.x, q.z, species_kind(id), fit) {
-                            out.push(q);
-                        }
-                    }
+                    let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, dist_agua);
+                    out.push((place(x, z, h, cs, id, k, seed), fit));
                 }
             }
             i += stride;
         }
         j += stride;
     }
-    out
 }
 
-fn place(x: f32, z: f32, h: f32, cs: f32, id: u16, k: usize, seed: u32) -> Option<Prop> {
+fn place(x: f32, z: f32, h: f32, cs: f32, id: u16, k: usize, seed: u32) -> Prop {
     let jx = hash01(k as u32 ^ seed.wrapping_mul(31) ^ 0x51ed_270b) - 0.5;
     let jz = hash01(k as u32 ^ seed.wrapping_mul(17) ^ 0x2f91_d4c3) - 0.5;
-    Some(Prop {
+    Prop {
         x: x + jx * cs,
         y: h,
         z: z + jz * cs,
         species: id,
         scale: 0.7 + 0.7 * hash01(k as u32 ^ seed ^ 0xa5a5_1f1f),
         rot: std::f32::consts::TAU * hash01(k as u32 ^ seed ^ 0x1656_67b1),
-    })
+    }
 }
 
 /// Roleta determinística por aptidão entre as espécies de uma categoria.
