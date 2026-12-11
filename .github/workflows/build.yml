@@ -24,10 +24,21 @@ jobs:
             exe: enki.exe
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # o repo usa SHA-256; o fetch raso por SHA não é aceito pelo servidor
-          fetch-depth: 0
+      # o repo usa SHA-256 e o actions/checkout inicializa um repo SHA-1
+      # ("mismatched algorithms"); o git clone negocia o formato com o servidor
+      - name: Clona o repositório
+        shell: bash
+        run: |
+          set -e
+          URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git clone --depth 1 "$URL" .
+            git fetch --depth 1 origin "$GITHUB_REF"
+            git checkout --detach FETCH_HEAD
+          else
+            git clone --depth 1 --branch "$GITHUB_REF_NAME" "$URL" .
+          fi
+          git log -1 --oneline
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-java@v4
         with:
