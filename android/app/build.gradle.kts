@@ -10,8 +10,8 @@ android {
         applicationId = "pw.enuma.enki"
         minSdk = 24 // Vulkan via wgpu; NativeActivity
         targetSdk = 35
-        versionCode = 1_01_01
-        versionName = "1.1.1"
+        versionCode = 1_02_01
+        versionName = "1.2.1"
 
         ndk {
             // arm64 para aparelho, x86_64 para emulador

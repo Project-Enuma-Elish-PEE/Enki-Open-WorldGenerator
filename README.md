@@ -5,7 +5,7 @@ launcher em Java para testar o Enki. Nasceu como o `worldgen` do Temenanki e hoj
 é um projeto próprio.
 Sem assets: heightmap, água e cores saem só de matemática (hash/Perlin).
 
-Versão estável: **1.1.1** ([versionamento semântico](https://semver.org/lang/pt-BR/)).
+Versão estável: **1.2.1** ([versionamento semântico](https://semver.org/lang/pt-BR/)).
 
 Mundo padrão: **disco de terra de ~28,96 km de lado**, 1500² células de geração
 (~19 m/célula). A malha 3D é feita em **chunks com LOD**, só dos trechos que a
@@ -336,6 +336,21 @@ interface.
 - [Gabicnt](https://github.com/Gabicnt) — direção artística e QA
 
 O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
+
+## v1.2.1 - Android e folhagem instanciada
+
+- **Android**: app nativo em `android/` reaproveitando o mesmo gerador e o
+  mesmo render. O ponto de entrada é `enki::app::android_main` na `cdylib`,
+  carregada por uma `NativeActivity` do winit; o Gradle compila com
+  `cargo ndk` (arm64-v8a e x86_64) e empacota o APK. Mundo menor em memória no
+  celular (256 células), sem cache em disco.
+- **Folhagem instanciada**: cada variante de árvore guarda uma única malha de
+  tufo + matrizes locais, e o shader escolhe (árvore, tufo) por
+  `instance_index`. O modelo por variante cai de ~600 KB de folha para
+  dezenas de KB, e o número de folhas por tufo pode crescer sem inflar a
+  árvore. O OBJ do preview continua completo (`bake_tufts`).
+- `src/main.rs` virou casca: todo o app está em `src/app.rs` (feature
+  `render`), com `main()` no desktop e `android_main()` no Android.
 
 ## v1.1.1 - gerador de plantas no mundo
 
