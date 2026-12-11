@@ -325,6 +325,14 @@ O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
   folhas): idade define diâmetro, altura, nº de níveis, galhos e folhas.
 - No render, árvores usam 4 variantes procedurais por espécie (idade por
   variante) em vez do modelo fixo; o resto das espécies usa os OBJ.
+- Silhuetas por espécie: pinheiro em cone com saia, bétula de copa alta,
+  carvalho (tronco largo, raízes aparentes, copa esparsa), palmeira e salgueiro
+  com folhas compostas (frondes e fios caídos), arbusto sem tronco (≤1 m).
+  Modelos com neve ficam de fora por enquanto.
+- `enki plant --species X --age N --out dir` grava a malha em OBJ e
+  `enki species` lista as espécies; a aba Natureza do launcher mostra a planta
+  girando (buffers reaproveitados entre quadros e ordenação por profundidade
+  em baldes).
 
 **Servidor e cliente**
 - `temenanki-server` (repo Temenanki) transmite chunks + props por TCP;

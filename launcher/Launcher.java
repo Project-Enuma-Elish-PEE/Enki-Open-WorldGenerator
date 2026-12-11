@@ -527,6 +527,9 @@ public final class Launcher extends JFrame {
     /** malha lida do OBJ: triângulos em sequência (x,y,z por vértice) */
     private static final class PlantMesh {
         final List<float[]> tris = new ArrayList<>();
+        /** caixa do modelo: raio no plano XZ e altura máxima (independe da rotação) */
+        double maxR = 1e-3;
+        double maxY = 1e-3;
 
         static PlantMesh read(Path f) throws IOException {
             PlantMesh m = new PlantMesh();
@@ -551,14 +554,41 @@ public final class Launcher extends JFrame {
                     m.tris.add(new float[] {a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]});
                 }
             }
+            // caixa do modelo calculada uma vez (girar em Y não muda raio nem altura)
+            for (float[] t : m.tris) {
+                for (int k = 0; k < 3; k++) {
+                    m.maxR = Math.max(m.maxR, Math.hypot(t[k * 3], t[k * 3 + 2]));
+                    m.maxY = Math.max(m.maxY, t[k * 3 + 1]);
+                }
+            }
             return m;
         }
     }
 
-    /** desenha a planta girando em torno de Y (sombreamento por profundidade) */
+    /** desenha a planta girando em torno de Y (buffers reutilizados, bucket sort) */
     private static final class PlantView extends JPanel {
+        private static final int BUCKETS = 1024;
+        /** paleta fixa de sombreamento (evita um Color por triângulo por quadro) */
+        private static final Color[] SHADES = new Color[64];
+        static {
+            for (int i = 0; i < SHADES.length; i++) {
+                double k = i / (double) (SHADES.length - 1);
+                int v = (int) (60 + 160 * k);
+                SHADES[i] = new Color(v, Math.min(255, (int) (v * 1.1) + 20), (int) (v * 0.8));
+            }
+        }
+
         private PlantMesh mesh;
         private double ang;
+        // buffers reutilizados entre quadros (realocados só quando a malha muda)
+        private float[] proj; // x1,y1,x2,y2,x3,y3,profundidade por triângulo
+        private int[] order;
+        private int[] bucketHead;
+        private int[] bucketNext;
+        private final int[] px = new int[3];
+        private final int[] py = new int[3];
+        private long lastPaintNanos;
+        private int tick;
 
         PlantView() {
             setBackground(new Color(28, 30, 34));
@@ -566,11 +596,20 @@ public final class Launcher extends JFrame {
 
         void setMesh(PlantMesh m) {
             mesh = m;
+            int n = m.tris.size();
+            proj = new float[n * 7];
+            order = new int[n];
+            bucketNext = new int[n];
+            bucketHead = new int[BUCKETS];
             repaint();
         }
 
         void spin() {
             if (mesh == null) return;
+            // aba escondida ou último quadro lento: não gasta repaint à toa
+            if (!isShowing()) return;
+            tick++;
+            if (lastPaintNanos > 30_000_000L && (tick & 1) != 0) return;
             ang += 0.03;
             repaint();
         }
@@ -578,52 +617,62 @@ public final class Launcher extends JFrame {
         @Override
         protected void paintComponent(Graphics g0) {
             super.paintComponent(g0);
-            if (mesh == null) return;
+            if (mesh == null || proj == null) return;
+            long t0 = System.nanoTime();
             Graphics2D g = (Graphics2D) g0;
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             double ca = Math.cos(ang);
             double sa = Math.sin(ang);
-            // caixa do modelo (gira junto)
-            double maxR = 1e-3;
-            double maxY = 1e-3;
-            for (float[] t : mesh.tris) {
-                for (int k = 0; k < 3; k++) {
-                    double x = t[k * 3];
-                    double z = t[k * 3 + 2];
-                    maxR = Math.max(maxR, Math.hypot(x, z));
-                    maxY = Math.max(maxY, t[k * 3 + 1]);
-                }
-            }
-            double scale = Math.min(getWidth() * 0.42 / maxR, getHeight() * 0.82 / maxY);
+            double scale = Math.min(getWidth() * 0.42 / mesh.maxR, getHeight() * 0.82 / mesh.maxY);
             double cx = getWidth() / 2.0;
             double cy = getHeight() * 0.94;
-            List<float[]> proj = new ArrayList<>(); // x1,y1,x2,y2,x3,y3,profundidade
-            for (float[] t : mesh.tris) {
-                float[] q = new float[7];
-                double depth = 0;
+            int n = mesh.tris.size();
+            if (n == 0) return;
+            float dmin = Float.MAX_VALUE;
+            float dmax = -Float.MAX_VALUE;
+            for (int i = 0; i < n; i++) {
+                float[] t = mesh.tris.get(i);
+                float depth = 0;
                 for (int k = 0; k < 3; k++) {
                     double x = t[k * 3];
                     double y = t[k * 3 + 1];
                     double z = t[k * 3 + 2];
                     double rx = x * ca - z * sa;
                     double rz = x * sa + z * ca;
-                    q[k * 2] = (float) (cx + rx * scale);
-                    q[k * 2 + 1] = (float) (cy - y * scale);
-                    depth += rz;
+                    proj[i * 7 + k * 2] = (float) (cx + rx * scale);
+                    proj[i * 7 + k * 2 + 1] = (float) (cy - y * scale);
+                    depth += (float) rz;
                 }
-                q[6] = (float) (depth / 3.0);
-                proj.add(q);
+                depth /= 3f;
+                proj[i * 7 + 6] = depth;
+                dmin = Math.min(dmin, depth);
+                dmax = Math.max(dmax, depth);
             }
-            proj.sort((a, b) -> Float.compare(a[6], b[6]));
-            double dmin = proj.get(0)[6];
-            double dmax = proj.get(proj.size() - 1)[6];
-            double span = Math.max(1e-3, dmax - dmin);
-            for (float[] q : proj) {
-                double k = 1.0 - (q[6] - dmin) / span; // perto = claro
-                int v = (int) (60 + 160 * k);
-                g.setColor(new Color(v, (int) (v * 1.1) + 20 > 255 ? 255 : (int) (v * 1.1) + 20, (int) (v * 0.8)));
-                g.fillPolygon(new int[] {(int) q[0], (int) q[2], (int) q[4]}, new int[] {(int) q[1], (int) q[3], (int) q[5]}, 3);
+            // bucket sort por profundidade: O(n) e sem alocação por quadro
+            java.util.Arrays.fill(bucketHead, -1);
+            float span = Math.max(1e-3f, dmax - dmin);
+            for (int i = 0; i < n; i++) {
+                int b = (int) ((proj[i * 7 + 6] - dmin) / span * (BUCKETS - 1));
+                b = Math.max(0, Math.min(BUCKETS - 1, b));
+                bucketNext[i] = bucketHead[b];
+                bucketHead[b] = i;
             }
+            int oi = 0;
+            for (int b = BUCKETS - 1; b >= 0; b--) { // longe primeiro (pintor)
+                for (int i = bucketHead[b]; i >= 0; i = bucketNext[i]) order[oi++] = i;
+            }
+            for (int j = 0; j < n; j++) {
+                int i = order[j];
+                double k = 1.0 - (proj[i * 7 + 6] - dmin) / span; // perto = claro
+                int si = (int) Math.max(0, Math.min(SHADES.length - 1, Math.round(k * (SHADES.length - 1))));
+                g.setColor(SHADES[si]);
+                for (int v = 0; v < 3; v++) {
+                    px[v] = (int) proj[i * 7 + v * 2];
+                    py[v] = (int) proj[i * 7 + v * 2 + 1];
+                }
+                g.fillPolygon(px, py, 3);
+            }
+            lastPaintNanos = System.nanoTime() - t0;
         }
     }
 

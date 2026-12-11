@@ -161,7 +161,6 @@ pub static ARCHETYPES: &[Archetype] = &[
 pub fn archetype_for(name: &str) -> &'static Archetype {
     let id = match name {
         n if n.contains("Pine") => "bo_sec",
-        n if n.contains("Snow") => "bo_pio",
         "BirchTree" | "BirchTree_Autumn" => "tm_pio",
         "CommonTree" => "tm_sec",
         "PalmTree" => "rb_cli",
@@ -308,24 +307,244 @@ fn leaf(m: &mut Mesh, at: [f32; 3], size: f32, ang: f32) {
     m.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
-/// Ajustes de silhueta por espécie: (início da copa em fração de H, queda dos
-/// galhos, multiplicador de folhas, tem tronco).
-fn silhouette(name: &str) -> (f32, f32, f32, bool) {
+/// Estilo de folhagem da espécie.
+#[derive(Clone, Copy, PartialEq)]
+enum LeafStyle {
+    /// folha simples em losango
+    Simple,
+    /// fronde composta: ráquis com pares de folíolos (palmeira)
+    Frond,
+    /// fio pendente com folíolos ao longo (salgueiro)
+    Strand,
+}
+
+/// Ajustes de silhueta por espécie.
+struct Silhouette {
+    /// início da copa em fração de H
+    crown_start: f32,
+    /// quanto os galhos caem a cada nível (negativo ergue)
+    droop: f32,
+    /// multiplicador de folhas
+    leaf_mult: f32,
+    /// tem tronco (arbusto não tem)
+    has_trunk: bool,
+    /// estilo de folhagem
+    style: LeafStyle,
+    /// raízes aparentes na base (carvalho)
+    roots: bool,
+    /// quantos pontos de brotação ao longo do tronco
+    origins: u32,
+    /// envelope próprio da espécie (None = o do arquétipo)
+    env: Option<&'static str>,
+}
+
+fn silhouette(name: &str) -> Silhouette {
     match name {
-        // cone desde a base, galhos caindo como saia
-        n if n.starts_with("Pine") => (0.10, 0.50, 1.2, true),
-        // copa alta: tronco longo e limpo até em cima
-        "BirchTree" | "BirchTree_Autumn" => (0.62, 0.05, 1.0, true),
-        // carvalho: copa larga e esparsa, tronco grosso
-        "CommonTree" => (0.32, 0.15, 0.55, true),
-        // palmeira: folhagem só no ápice
-        "PalmTree" => (0.88, -0.05, 1.4, true),
-        // chorão: galhos caindo como chuva
-        "Willow" => (0.42, 0.60, 1.3, true),
-        // arbusto: sem tronco, só galhinhos e folhas densas
-        "Bush" | "Bush_Snow" | "BushBerries" => (0.0, 0.10, 1.6, false),
-        "Plant" => (0.0, 0.20, 1.2, false),
-        _ => (0.30, 0.10, 1.0, true),
+        // cone desde a base: whorls por todo o tronco, galhos caindo como saia
+        n if n.starts_with("Pine") => Silhouette {
+            crown_start: 0.08, droop: 0.55, leaf_mult: 1.2,
+            has_trunk: true, style: LeafStyle::Simple, roots: false, origins: 6,
+            env: Some("cone"),
+        },
+        // copa alta: tronco longo e limpo, ramifica só em cima
+        "BirchTree" | "BirchTree_Autumn" => Silhouette {
+            crown_start: 0.62, droop: 0.05, leaf_mult: 1.0,
+            has_trunk: true, style: LeafStyle::Simple, roots: false, origins: 3,
+            env: None,
+        },
+        // carvalho: tronco largo, raízes aparentes, copa esparsa
+        "CommonTree" => Silhouette {
+            crown_start: 0.32, droop: 0.15, leaf_mult: 0.30,
+            has_trunk: true, style: LeafStyle::Simple, roots: true, origins: 3,
+            env: None,
+        },
+        // palmeira: estipe e frondes compostas só no ápice
+        "PalmTree" => Silhouette {
+            crown_start: 0.88, droop: -0.05, leaf_mult: 1.4,
+            has_trunk: true, style: LeafStyle::Frond, roots: false, origins: 1,
+            env: None,
+        },
+        // chorão: galhos caem como chuva e soltam fios com folíolos
+        "Willow" => Silhouette {
+            crown_start: 0.42, droop: 1.20, leaf_mult: 1.3,
+            has_trunk: true, style: LeafStyle::Strand, roots: false, origins: 3,
+            env: None,
+        },
+        // arbusto: sem tronco, só galhinhos, folhas densas, até 1 m
+        "Bush" | "BushBerries" => Silhouette {
+            crown_start: 0.0, droop: 0.10, leaf_mult: 1.6,
+            has_trunk: false, style: LeafStyle::Simple, roots: false, origins: 1,
+            env: None,
+        },
+        "Plant" => Silhouette {
+            crown_start: 0.0, droop: 0.20, leaf_mult: 1.2,
+            has_trunk: false, style: LeafStyle::Simple, roots: false, origins: 1,
+            env: None,
+        },
+        _ => Silhouette {
+            crown_start: 0.30, droop: 0.10, leaf_mult: 1.0,
+            has_trunk: true, style: LeafStyle::Simple, roots: false, origins: 3,
+            env: None,
+        },
+    }
+}
+
+/// Quad fino (folíolo) de `a` até `b` com meia-largura `w`.
+fn leaflet(m: &mut Mesh, a: [f32; 3], b: [f32; 3], w: f32) {
+    let d = norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+    let side = norm(cross(d, [0.0, 1.0, 0.0]));
+    let mid = mul(add(a, b), 0.5);
+    let nrm = norm(cross(d, side));
+    let base = m.pos.len() as u32;
+    for p in [a, add(mid, mul(side, w)), b, add(mid, mul(side, -w))] {
+        m.pos.push(p);
+        m.nrm.push(nrm);
+    }
+    m.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+
+/// Fronde composta (palmeira): ráquis curvo com pares de folíolos finos.
+fn frond(m: &mut Mesh, at: [f32; 3], dir0: [f32; 3], len: f32, rng: &mut Rng) {
+    let segs = 6;
+    let mut p = at;
+    let mut dir = norm(dir0);
+    for s in 0..segs {
+        let f = (s + 1) as f32 / segs as f32;
+        dir = norm(add(dir, [0.0, -0.18 - 0.10 * f, 0.0]));
+        let q = add(p, mul(dir, len / segs as f32));
+        tube(m, p, q, 0.035 * (1.0 - f * 0.6), 0.03 * (1.0 - f * 0.7), 3);
+        let side = norm(cross(dir, [0.0, 1.0, 0.0]));
+        let pairs = 4;
+        for l in 0..pairs {
+            let t = (l as f32 + 0.5) / pairs as f32;
+            let pp = add(p, mul([q[0] - p[0], q[1] - p[1], q[2] - p[2]], t));
+            for sgn in [-1.0f32, 1.0] {
+                let ld = norm(add(add(mul(side, sgn), mul(dir, 0.55)), [0.0, -0.35, 0.0]));
+                let ll = len * 0.16 * (1.0 - t * 0.4);
+                leaflet(m, pp, add(pp, mul(ld, ll)), ll * 0.16 * rng.range(0.8, 1.2));
+            }
+        }
+        p = q;
+    }
+}
+
+/// Fio caído (salgueiro): galho fino pendente com folíolos ao longo.
+fn strand(m: &mut Mesh, at: [f32; 3], len: f32, rng: &mut Rng) {
+    let segs = 5;
+    let mut p = at;
+    let mut dir = norm([rng.range(-0.35, 0.35), -1.0, rng.range(-0.35, 0.35)]);
+    for _ in 0..segs {
+        let q = add(p, mul(dir, len / segs as f32));
+        tube(m, p, q, 0.02, 0.015, 3);
+        let side = norm(cross(dir, [0.0, 0.0, 1.0]));
+        let mid = mul(add(p, q), 0.5);
+        for sgn in [-1.0f32, 1.0] {
+            let ld = norm(add(mul(side, sgn), [0.0, -0.25, 0.0]));
+            let ll = len * 0.10;
+            leaflet(m, mid, add(mid, mul(ld, ll)), ll * 0.18);
+        }
+        p = q;
+        dir = norm(add(dir, [0.0, -0.08, 0.0]));
+    }
+}
+
+/// Raízes aparentes na base do tronco (carvalho), saindo e afundando.
+fn roots(m: &mut Mesh, trunk_r: f32, n: usize, rng: &mut Rng) {
+    for i in 0..n {
+        let ang = i as f32 * std::f32::consts::TAU / n as f32 + rng.range(-0.4, 0.4);
+        let mut p = [ang.cos() * trunk_r * 0.7, trunk_r * 1.1, ang.sin() * trunk_r * 0.7];
+        let mut dir = norm([ang.cos(), -0.5, ang.sin()]);
+        let segs = 3;
+        for s in 0..segs {
+            let f = s as f32 / segs as f32;
+            let q = add(p, mul(dir, trunk_r * rng.range(1.4, 2.2)));
+            let r0 = (trunk_r * 0.40 * (1.0 - f)).max(0.015);
+            tube(m, p, q, r0, (r0 * 0.65).max(0.01), 4);
+            p = q;
+            dir = norm(add(dir, [0.0, -0.28, 0.0]));
+        }
+    }
+}
+
+/// Ponto (e raio) do tronco numa fração da altura.
+fn trunk_at(trunk: &[([f32; 3], f32)], frac: f32) -> ([f32; 3], f32) {
+    if trunk.is_empty() {
+        return ([0.0, 0.0, 0.0], 0.05);
+    }
+    let top = trunk.last().unwrap().0[1].max(1e-3);
+    let z = frac * top;
+    let mut prev = ([0.0, 0.0, 0.0], trunk[0].1);
+    for &(p, r) in trunk {
+        if p[1] >= z {
+            let f = ((z - prev.0[1]) / (p[1] - prev.0[1]).max(1e-4)).clamp(0.0, 1.0);
+            let q = [
+                prev.0[0] + (p[0] - prev.0[0]) * f,
+                prev.0[1] + (p[1] - prev.0[1]) * f,
+                prev.0[2] + (p[2] - prev.0[2]) * f,
+            ];
+            return (q, prev.1 + (r - prev.1) * f);
+        }
+        prev = (p, r);
+    }
+    *trunk.last().unwrap()
+}
+
+/// Folhagem na ponta de um galho, conforme o estilo da espécie.
+#[allow(clippy::too_many_arguments)]
+fn spawn_foliage(
+    out: &mut Grown,
+    sil: &Silhouette,
+    at: [f32; 3],
+    dir: [f32; 3],
+    rc: f32,
+    h: f32,
+    age: f32,
+    level: u32,
+    rng: &mut Rng,
+) {
+    match sil.style {
+        LeafStyle::Simple => {
+            let n = (((rc * age * 0.12).clamp(0.0, 14.0)) * sil.leaf_mult) as u32 + 1;
+            for _ in 0..n {
+                let off = [
+                    rng.range(-0.3, 0.3) * rc,
+                    rng.range(0.0, 0.5),
+                    rng.range(-0.3, 0.3) * rc,
+                ];
+                let size = if sil.has_trunk {
+                    0.25 + 0.02 * age
+                } else {
+                    (0.08 + 0.002 * age).min(h * 0.25)
+                };
+                leaf(&mut out.mesh, add(at, off), size, rng.range(0.0, std::f32::consts::TAU));
+                out.leaves += 1;
+            }
+        }
+        LeafStyle::Frond => {
+            // palmeira: leque de frondes no ápice
+            let n = (5.0 * sil.leaf_mult) as u32 + 2;
+            for f in 0..n {
+                let ang = f as f32 * 2.399_963_2 + rng.range(-0.2, 0.2);
+                let up = rng.range(0.15, 0.7);
+                let radial = (1.0 - up * up).max(0.0).sqrt();
+                let d0 = norm([
+                    ang.cos() * radial + dir[0] * 0.3,
+                    up,
+                    ang.sin() * radial + dir[2] * 0.3,
+                ]);
+                let len = rc.max(1.0) * rng.range(1.0, 1.4);
+                frond(&mut out.mesh, at, d0, len, rng);
+                out.leaves += 1;
+            }
+        }
+        LeafStyle::Strand => {
+            // salgueiro: fios caídos com folíolos
+            let n = 2 + (level as f32 * 0.5) as u32;
+            for _ in 0..n {
+                strand(&mut out.mesh, at, h * rng.range(0.35, 0.55), rng);
+                out.leaves += 1;
+            }
+        }
     }
 }
 
@@ -347,11 +566,20 @@ pub fn grow(
     let fw = f_water(humid, a.w[0], a.w[1], a.w[2], a.w[3]);
     // aptidão relativa: o estágio da espécie pesa no estabelecimento
     let e = establishment(ft, fw, light, a.l_min) * weight(ft, fw, stage, mu(a.level)).max(0.0);
-    let (crown_start, droop, leaf_mult, has_trunk) = silhouette(name);
+    let sil = silhouette(name);
     let d = diameter(a.d_max, a.r, e, age, a.m);
     // arbusto não é árvore: no máximo ~1 m
-    let h = if has_trunk { height(a.h_max, a.a, d, a.b) } else { height(a.h_max, a.a, d, a.b).min(1.0) };
-    let rc = crown_radius(a.c, a.d, d, 0.3);
+    let h = if sil.has_trunk {
+        height(a.h_max, a.a, d, a.b)
+    } else {
+        height(a.h_max, a.a, d, a.b).min(1.0)
+    };
+    let rc = if sil.has_trunk {
+        crown_radius(a.c, a.d, d, 0.3)
+    } else {
+        // arbusto: copa do tamanho dele
+        (h * 0.55).max(0.2)
+    };
     let hb = base_height(h, a.beta[0], a.beta[1], light);
 
     let mut out = Grown {
@@ -363,58 +591,101 @@ pub fn grow(
         branches: 0,
         leaves: 0,
     };
-    if e <= 1e-4 || h < 1.0 {
+    let min_h = if sil.has_trunk { 1.0 } else { 0.1 };
+    if e <= 1e-4 || h < min_h {
         return out;
     }
 
     let mut rng = Rng(seed | 1);
-    // tronco principal: da base até o início da copa
     let trunk_r = (d * 0.5).max(0.06);
-    // entrenó primário: mais segmentos, mais afilamento e sapopema com a idade
-    let segs = (3 + (age / 22.0) as usize).clamp(3, 12);
+
+    // tronco: da base ao topo (o arbusto não tem tronco, só galhinhos)
+    let segs = if sil.has_trunk { (3 + (age / 22.0) as usize).clamp(3, 12) } else { 0 };
     let taper = (0.30 + 0.020 * age).clamp(0.30, 0.72);
+    let mut trunk: Vec<([f32; 3], f32)> = Vec::new();
     let mut prev = [0.0f32, 0.0, 0.0];
-    let segs = if has_trunk { segs } else { 1 };
-    let trunk_top = hb.max(h * crown_start);
     for k in 1..=segs {
         let f = k as f32 / segs as f32;
         let tort = a.tort.to_radians() * rng.range(-1.0, 1.0) * (0.6 + age / 120.0);
-        let p = [tort.cos() * f * 0.8, trunk_top * f, tort.sin() * f * 0.8];
+        let p = [tort.cos() * f * 0.8, h * 0.98 * f, tort.sin() * f * 0.8];
         let r0 = trunk_r * (1.0 - taper * (k - 1) as f32 / segs as f32);
         let r1 = trunk_r * (1.0 - taper * f);
         // base alargada (sapopema) nos primeiros metros de árvores adultas
         let flare = if k == 1 { 1.0 + (age / 130.0).clamp(0.0, 0.45) } else { 1.0 };
         tube(&mut out.mesh, prev, p, r0 * flare, r1, 6);
         prev = p;
+        trunk.push((p, r1));
+    }
+    // raízes aparentes do carvalho
+    if sil.roots {
+        roots(&mut out.mesh, trunk_r, 5, &mut rng);
+    }
+
+    // pontos de brotação ao longo do tronco: whorls do pinheiro, copa alta da
+    // bétula, tronco largo do carvalho...
+    let mut tips: Vec<([f32; 3], f32)> = Vec::new();
+    if sil.has_trunk {
+        let o = sil.origins.max(1);
+        let lo = sil.crown_start.clamp(0.05, 0.95);
+        for i in 0..o {
+            let f = if o == 1 { 1.0 } else { i as f32 / (o - 1) as f32 };
+            let (p, r) = trunk_at(&trunk, lo + (0.97 - lo) * f);
+            tips.push((p, (r * rng.range(0.5, 0.8)).max(0.02)));
+        }
+    } else {
+        // arbusto: vários galhinhos desde o chão, alguns bem verticais
+        let stems = (3 + (age / 35.0) as usize).min(8);
+        for s in 0..stems {
+            let ang = s as f32 * 2.399_963_2 + rng.range(-0.5, 0.5);
+            let up = rng.range(0.45, 0.95);
+            let radial = (1.0 - up * up).max(0.0).sqrt();
+            let dir = norm([ang.cos() * radial, up, ang.sin() * radial]);
+            let to = add([0.0, 0.0, 0.0], mul(dir, h * rng.range(0.3, 0.6)));
+            let r0 = (d * 0.5).max(0.02) * rng.range(0.5, 1.0);
+            tube(&mut out.mesh, [0.0, 0.0, 0.0], to, r0, r0 * 0.5, 4);
+            tips.push((to, r0 * 0.5));
+        }
     }
 
     // esqueleto do arquétipo: níveis, filhos, ângulo, tropismo, envelope
     let (k_max, n_filhos, th_base, dth, g_trop, eta, env) = skeleton(a);
+    let env = sil.env.unwrap_or(env);
     // níveis: jovem abre menos que o máximo do arquétipo
-    let levels = ((k_max as f32 * (0.45 + age / 110.0)).round() as u32).clamp(1, k_max.max(1));
+    let levels = if sil.has_trunk {
+        ((k_max as f32 * (0.45 + age / 110.0)).round() as u32).clamp(1, k_max.max(1))
+    } else {
+        2
+    };
     let rho0 = (hb / h).clamp(0.0, 0.95);
-    let mut tips = vec![(prev, trunk_r * 0.7)];
+    let mut branch_no = 0u32;
     for level in 0..levels {
         let p_fork = fork_prob(a.delta, level);
         // nº de filhos vem do arquétipo (codominante) e cresce um pouco com a idade
         let n = (n_filhos.max(2) + (age > 40.0) as u32 + (age > 90.0) as u32).clamp(2, 5);
         let theta = (th_base + dth * level as f32).to_radians();
-        let rho = (tips.iter().map(|(t, _)| t[1]).sum::<f32>() / tips.len().max(1) as f32 / h).clamp(0.0, 1.0);
-        let env_f = envelope(env, rho, rho0);
         let mut next = Vec::new();
         for (tip, r) in tips.iter().copied() {
-            let radii: Vec<f32> = (0..n).map(|_| r * rng.range(0.55, 0.8)).collect();
-            let parent = parent_radius(&radii, a.alpha);
-            let _ = parent;
-            for (b, rr) in radii.iter().enumerate() {
-                // filotaxia: ângulo áureo na espiral, alternado nos outros arranjos
+            let rho = (tip[1] / h).clamp(0.0, 1.0);
+            let env_f = envelope(env, rho, rho0);
+            // gatilho de bifurcação: às vezes abre um filho a menos
+            let kids = if rng.next() < p_fork { n } else { n.saturating_sub(1).max(2) };
+            // da Vinci: p_i normalizado, r_i = r · p_i^(1/α)
+            let weights: Vec<f32> = (0..kids).map(|_| 1.0 + 0.15 * rng.next()).collect();
+            let sum: f32 = weights.iter().sum();
+            for (b, w) in weights.iter().enumerate() {
+                branch_no += 1;
+                let rr = r * (w / sum).powf(1.0 / a.alpha);
+                // filotaxia: espiral áurea, verticilo em roda, alterna/oposta em pares
                 let ang = match a.phyllotaxis {
-                    "espiral" | "coroa" => (level * n + b as u32) as f32 * 2.399_963_2,
-                    "verticilo" => b as f32 * std::f32::consts::TAU / n as f32,
-                    _ => (level + b as u32) as f32 * std::f32::consts::PI,
+                    "espiral" | "coroa" => branch_no as f32 * 2.399_963_2,
+                    "verticilo" => {
+                        b as f32 * std::f32::consts::TAU / kids as f32 + level as f32 * 0.7
+                    }
+                    _ => branch_no as f32 * std::f32::consts::PI,
                 };
-                // direção: ângulo θ com a vertical, tropismo puxando para cima
-                let up = (theta.cos() + g_trop - droop * (level as f32 + 1.0) * 0.18).clamp(0.10, 1.0);
+                // direção: ângulo θ com a vertical, tropismo e queda da espécie
+                let up = (theta.cos() + g_trop - sil.droop * (level as f32 + 1.0) * 0.18)
+                    .clamp(0.08, 1.0);
                 let radial = (1.0 - up * up).max(0.0).sqrt();
                 let len = h * 0.20
                     * eta.powi(level as i32)
@@ -422,19 +693,16 @@ pub fn grow(
                     * rng.range(0.75, 1.2);
                 let dir = norm([ang.cos() * radial, up, ang.sin() * radial]);
                 let to = add(tip, mul(dir, len));
-                tube(&mut out.mesh, tip, to, *rr, *rr * 0.6, 5);
+                tube(&mut out.mesh, tip, to, rr, rr * 0.6, 5);
                 out.branches += 1;
                 next.push((to, rr * 0.6));
-                // folhas nas pontas: mais com idade e copa
-                let n_leaves = (((rc * age * 0.12).clamp(0.0, 14.0)) * leaf_mult) as u32 + 1;
-                for _ in 0..n_leaves {
-                    let off = [rng.range(-0.3, 0.3) * rc, rng.range(0.0, 0.5), rng.range(-0.3, 0.3) * rc];
-                    leaf(&mut out.mesh, add(to, off), 0.25 + 0.02 * age, rng.range(0.0, std::f32::consts::TAU));
-                    out.leaves += 1;
-                }
             }
         }
         tips = next;
+    }
+    // folhagem só nas pontas terminais (o interior do galho fica limpo)
+    for (tip, _) in tips.iter().copied() {
+        spawn_foliage(&mut out, &sil, tip, [0.0, 1.0, 0.0], rc, h, age, levels.saturating_sub(1), &mut rng);
     }
     out
 }

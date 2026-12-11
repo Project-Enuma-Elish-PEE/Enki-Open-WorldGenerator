@@ -86,8 +86,7 @@ const fn sp(
 /// `real_h` = altura média da espécie de verdade (m).
 pub static SPECIES: &[Species] = &[
     // ---- árvores
-    sp("PineTree_Snow", Kind::Tree, (0.00, 0.30), (0.35, 0.90), (800.0, 3200.0), 1.4, false, 1.2, 22.0),
-    sp("BirchTree_Snow", Kind::Tree, (0.00, 0.28), (0.30, 0.85), (600.0, 2600.0), 1.2, false, 0.8, 14.0),
+    sp("PineTree", Kind::Tree, (0.00, 0.30), (0.35, 0.90), (800.0, 3200.0), 1.4, false, 1.2, 22.0),
     sp("BirchTree", Kind::Tree, (0.28, 0.58), (0.35, 0.80), (0.0, 1800.0), 1.2, false, 1.0, 18.0),
     sp("BirchTree_Autumn", Kind::Tree, (0.30, 0.55), (0.25, 0.60), (0.0, 1500.0), 1.2, false, 0.4, 16.0),
     sp("CommonTree", Kind::Tree, (0.36, 0.66), (0.38, 0.80), (0.0, 1700.0), 1.1, false, 1.1, 15.0),
@@ -95,7 +94,6 @@ pub static SPECIES: &[Species] = &[
     sp("Willow", Kind::Tree, (0.30, 0.85), (0.50, 1.00), (0.0, 1300.0), 0.7, true, 1.0, 12.0),
     // ---- arbustos e vegetação rasteira
     sp("Bush", Kind::Bush, (0.25, 0.95), (0.30, 0.95), (0.0, 2600.0), 1.6, false, 0.6, 1.5),
-    sp("Bush_Snow", Kind::Bush, (0.00, 0.28), (0.25, 0.85), (600.0, 2800.0), 1.4, false, 0.5, 1.2),
     sp("BushBerries", Kind::Bush, (0.32, 0.75), (0.40, 0.90), (0.0, 1900.0), 1.2, false, 0.4, 1.2),
     sp("Plant", Kind::Bush, (0.70, 1.00), (0.60, 1.00), (0.0, 1100.0), 1.0, false, 0.6, 0.8),
     sp("Cactus", Kind::Bush, (0.62, 1.00), (0.00, 0.35), (0.0, 900.0), 0.9, false, 0.8, 2.5),
