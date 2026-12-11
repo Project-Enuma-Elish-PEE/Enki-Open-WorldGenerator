@@ -308,11 +308,14 @@ fn plant(o: &Opts) {
     let temp01 = (sp.t.0 + sp.t.1) * 0.5;
     let humid = (sp.h.0 + sp.h.1) * 0.5;
     let stage = crate::tree::mu(a.level);
-    let g = crate::tree::grow(a, sp.name, temp01, humid, stage, 0.8, o.age, o.p.seed ^ 0x51ed_270b);
-    if g.mesh.idx.is_empty() {
+    let mut g = crate::tree::grow(a, sp.name, temp01, humid, stage, 0.8, o.age, o.p.seed ^ 0x51ed_270b);
+    if g.mesh.idx.is_empty() && g.tufts.is_empty() {
         eprintln!("[plant] {} não cresce com esse clima", sp.name);
         std::process::exit(1);
     }
+    // o OBJ é a árvore completa (madeira + tufos assados); o render instancia
+    let tufts = g.tufts;
+    crate::tree::bake_tufts(&mut g.mesh, &tufts);
     let dir = o.out.trim_end_matches('/').to_string();
     std::fs::create_dir_all(&dir).unwrap();
     let path = format!("{dir}/{}.obj", sp.name);

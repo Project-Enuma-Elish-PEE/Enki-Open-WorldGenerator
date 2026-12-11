@@ -409,9 +409,18 @@ O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
   (não folíolo a folíolo), com o tamanho do tufo ligado ao comprimento do fio.
 - Arbusto cresce para os lados: copa mais larga que alta, caules abrindo entre
   35° e 72° da vertical, não só mais folhas.
+- No render a folhagem é instanciada: cada variante guarda **uma** malha de
+  tufo (40 folhas) + a matriz local de cada tufo num storage buffer, e o
+  `instance_index` escolhe (árvore, tufo) no vertex shader. Os props de cada
+  espécie continuam num buffer de instâncias (posição, rotação, escala, cor),
+  então a árvore não carrega folha assada: o custo por variante cai de ~600 KB
+  para dezenas de KB e o número de folhas por tufo pode crescer sem inflar o
+  modelo.
+- O caminho do OBJ (`enki plant`, launcher) continua assando os tufos na malha
+  com `bake_tufts`, então o preview não muda.
 - Pendências conhecidas: folíolo ainda é um losango plano (sem curvatura de
-  folha) e a folhagem assada na malha custa ~600 KB por variante - o próximo
-  passo é instanciar o tufo no render (uma malha + matrizes por árvore).
+  folha); props não têm LOD, então muitas árvores visíveis custam caro no
+  vertex shader (importante no celular).
 - O OBJ do preview separa `usemtl wood` (tronco/galhos) de `usemtl leaf`
   (copa), para o launcher desenhar madeira e folhagem em paletas diferentes.
 - No render, árvores usam 4 variantes procedurais por espécie (idade por

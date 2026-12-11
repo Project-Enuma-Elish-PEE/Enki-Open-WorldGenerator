@@ -51,12 +51,47 @@ pub struct PropInst {
     pub rot: f32,
 }
 
+/// Folhagem instanciada de uma variante: uma malha de tufo + matrizes locais.
+struct TuftModel {
+    vb: wgpu::Buffer,
+    ib: wgpu::Buffer,
+    icount: u32,
+    /// matrizes locais (mat4) dos tufos da árvore
+    mats: wgpu::Buffer,
+    /// quantos tufos por árvore
+    count: u32,
+}
+
 /// Modelo de uma espécie já na GPU.
 struct PropModel {
     vb: wgpu::Buffer,
     ib: wgpu::Buffer,
     icount: u32,
     height: f32,
+    /// folhagem fora da malha (opcional)
+    tuft: Option<TuftModel>,
+}
+
+/// Um draw de tufos: instâncias = árvores × tufos por árvore.
+struct TuftDraw {
+    key: u32,
+    bind: wgpu::BindGroup,
+    instances: u32,
+}
+
+/// Matriz local de um tufo: base (u,v,w) do eixo × tamanho + translação.
+fn tuft_matrix(t: &crate::tree::Tuft) -> [f32; 16] {
+    let w = norm(t.axis);
+    let helper = if w[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+    let u = norm(cross(helper, w));
+    let v = cross(w, u);
+    let s = t.size;
+    [
+        u[0] * s, u[1] * s, u[2] * s, 0.0,
+        v[0] * s, v[1] * s, v[2] * s, 0.0,
+        w[0] * s, w[1] * s, w[2] * s, 0.0,
+        t.at[0], t.at[1], t.at[2], 1.0,
+    ]
 }
 
 
@@ -202,6 +237,10 @@ pub struct Renderer {
     prop_pipe: wgpu::RenderPipeline,
     prop_models: HashMap<u32, PropModel>,
     prop_draw: Vec<(u32, wgpu::Buffer, u32)>,
+    // ---- tufos instanciados ----
+    tuft_pipe: wgpu::RenderPipeline,
+    tuft_bgl: wgpu::BindGroupLayout,
+    tuft_draw: Vec<TuftDraw>,
     // ---- céu ----
     sky_bind: wgpu::BindGroup,
     /// 1 = skybox carregado; 0 = usa o gradiente procedural
@@ -377,6 +416,86 @@ impl Renderer {
             cache: None,
         });
 
+        // ---- tufos: uma malha de tufo + storage de árvores e matrizes ----
+        let tuft_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tuft-bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let tuft_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("tuft-layout"),
+            bind_group_layouts: &[Some(&bgl), Some(&tuft_bgl)],
+            immediate_size: 0,
+        });
+        let tuft_sh = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("tufts"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("tufts.wgsl").into()),
+        });
+        let tuft_pvb = wgpu::VertexBufferLayout {
+            array_stride: 24,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+        };
+        let tuft_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("tufts-pipe"),
+            layout: Some(&tuft_layout),
+            vertex: wgpu::VertexState {
+                module: &tuft_sh,
+                entry_point: Some("vs"),
+                buffers: &[Some(tuft_pvb)],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &tuft_sh,
+                entry_point: Some("fs"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let terrain_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("terrain-pipe"),
             layout: Some(&layout),
@@ -500,6 +619,9 @@ impl Renderer {
             prop_pipe,
             prop_models: HashMap::new(),
             prop_draw: Vec::new(),
+            tuft_pipe,
+            tuft_bgl,
+            tuft_draw: Vec::new(),
             sky_bind,
             sky_flag,
         }
@@ -714,6 +836,7 @@ impl Renderer {
     pub fn set_props(&mut self, list: &[PropInst]) {
         use std::collections::HashMap as Map;
         self.prop_draw.clear();
+        self.tuft_draw.clear();
         if list.is_empty() {
             return;
         }
@@ -739,6 +862,8 @@ impl Renderer {
             let mdl = match self.prop_models.get(&key) {
                 Some(m) => m,
                 None => {
+                    // folhagem instanciada (só o gerador modular produz tufos)
+                    let mut tufts: Vec<crate::tree::Tuft> = Vec::new();
                     let m = if modular {
                         // planta modular calculada: idade pela variante
                         let a = crate::tree::archetype_for(name);
@@ -752,6 +877,7 @@ impl Renderer {
                             10.0 + variant as f32 * 6.0
                         };
                         let g = crate::tree::grow(a, name, temp01, humid, stage, 0.8, age, key ^ 0x51ed_270b);
+                        tufts = g.tufts;
                         g.mesh
                     } else {
                         let Some(path) = crate::terrain::scatter::model_obj(name) else { continue };
@@ -770,9 +896,24 @@ impl Renderer {
                     }
                     let vb = self.make_buf("prop-model-vb", bytemuck::cast_slice(&data), wgpu::BufferUsages::VERTEX);
                     let ib = self.make_buf("prop-model-ib", bytemuck::cast_slice(&m.idx), wgpu::BufferUsages::INDEX);
+                    // tufo canônico + matrizes locais: a variante não guarda folha assada
+                    let tuft = if tufts.is_empty() {
+                        None
+                    } else {
+                        let tm = crate::tree::tuft_mesh(key ^ 0x2545_f491);
+                        let mut td: Vec<f32> = Vec::with_capacity(tm.pos.len() * 6);
+                        for (p, n) in tm.pos.iter().zip(tm.nrm.iter()) {
+                            td.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2]]);
+                        }
+                        let tvb = self.make_buf("tuft-vb", bytemuck::cast_slice(&td), wgpu::BufferUsages::VERTEX);
+                        let tib = self.make_buf("tuft-ib", bytemuck::cast_slice(&tm.idx), wgpu::BufferUsages::INDEX);
+                        let mats: Vec<[f32; 16]> = tufts.iter().map(tuft_matrix).collect();
+                        let mb = self.make_buf("tuft-mats", bytemuck::cast_slice(&mats), wgpu::BufferUsages::STORAGE);
+                        Some(TuftModel { vb: tvb, ib: tib, icount: tm.idx.len() as u32, mats: mb, count: tufts.len() as u32 })
+                    };
                     self.prop_models.insert(
                         key,
-                        PropModel { vb, ib, icount: m.idx.len() as u32, height: m.height() },
+                        PropModel { vb, ib, icount: m.idx.len() as u32, height: m.height(), tuft },
                     );
                     self.prop_models.get(&key).unwrap()
                 }
@@ -797,7 +938,27 @@ impl Renderer {
         let mut total = 0u32;
         for id in ids {
             let raw = &groups[&id];
-            let ibuf = self.make_buf("prop-inst", bytemuck::cast_slice(raw), wgpu::BufferUsages::VERTEX);
+            // o mesmo buffer é vértice (madeira) e storage (tufos)
+            let ibuf = self.make_buf(
+                "prop-inst",
+                bytemuck::cast_slice(raw),
+                wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+            );
+            if let Some(t) = self.prop_models.get(&id).and_then(|m| m.tuft.as_ref()) {
+                let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("tuft-bind"),
+                    layout: &self.tuft_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: ibuf.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: t.mats.as_entire_binding() },
+                    ],
+                });
+                self.tuft_draw.push(TuftDraw {
+                    key: id,
+                    bind,
+                    instances: raw.len() as u32 * t.count,
+                });
+            }
             self.prop_draw.push((id, ibuf, raw.len() as u32));
             total += raw.len() as u32;
         }
@@ -809,6 +970,8 @@ impl Renderer {
                 .collect();
             resumo.sort();
             eprintln!("[props] {total} instâncias · {}", resumo.join(" "));
+            let ti: u32 = self.tuft_draw.iter().map(|d| d.instances).sum();
+            eprintln!("[tufts] {} draws · {ti} instâncias de tufo", self.tuft_draw.len());
         }
     }
 
@@ -964,6 +1127,18 @@ impl Renderer {
                     pass.set_vertex_buffer(1, ibuf.slice(..));
                     pass.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..m.icount, 0, 0..*count);
+                }
+            }
+
+            // tufos instanciados: uma malha de tufo, N matrizes por árvore
+            if !self.tuft_draw.is_empty() {
+                pass.set_pipeline(&self.tuft_pipe);
+                for td in &self.tuft_draw {
+                    let t = self.prop_models[&td.key].tuft.as_ref().unwrap();
+                    pass.set_bind_group(1, &td.bind, &[]);
+                    pass.set_vertex_buffer(0, t.vb.slice(..));
+                    pass.set_index_buffer(t.ib.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..t.icount, 0, 0..td.instances);
                 }
             }
 

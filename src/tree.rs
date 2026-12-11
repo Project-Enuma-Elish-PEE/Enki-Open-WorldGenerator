@@ -227,9 +227,20 @@ fn envelope(kind: &str, rho: f32, rho0: f32) -> f32 {
 // ------------------------------------------------------------------ malha
 use crate::obj::Mesh;
 
+/// Um tufo de folhagem: posição, direção do eixo e tamanho. A geometria do
+/// tufo é gerada uma vez e reaproveitada por instância no render.
+#[derive(Clone, Copy)]
+pub struct Tuft {
+    pub at: [f32; 3],
+    pub axis: [f32; 3],
+    pub size: f32,
+}
+
 /// Árvore crescida: malha + medidas usadas.
 pub struct Grown {
     pub mesh: Mesh,
+    /// tufos de folhagem fora da malha (o render instancia cada um)
+    pub tufts: Vec<Tuft>,
     /// diâmetro do tronco (m)
     pub diameter: f32,
     /// altura (m)
@@ -476,8 +487,8 @@ fn frond(m: &mut Mesh, at: [f32; 3], dir0: [f32; 3], len: f32, rng: &mut Rng) {
     }
 }
 
-/// Fio caído (salgueiro): galho fino pendente com folíolos ao longo.
-fn strand(m: &mut Mesh, at: [f32; 3], len: f32, rng: &mut Rng) {
+/// Fio caído (salgueiro): galho fino pendente com tufos ao longo.
+fn strand(out: &mut Grown, at: [f32; 3], len: f32, rng: &mut Rng) {
     let segs = 2;
     let mut p = at;
     let mut dir = norm([rng.range(-0.35, 0.35), -1.0, rng.range(-0.35, 0.35)]);
@@ -490,12 +501,12 @@ fn strand(m: &mut Mesh, at: [f32; 3], len: f32, rng: &mut Rng) {
         // por posição (fio comprido deixa de parecer cordão de contas)
         for tt in [0.55f32] {
             let pp = add(p, mul(span, tt));
-            leaf_card(m, pp, tuft, axis, rng);
+            push_tuft(out, pp, tuft, axis);
         }
         p = q;
         dir = norm(add(dir, [0.0, -0.08, 0.0]));
     }
-    leaf_card(m, p, tuft, norm(add(dir, [0.0, -0.30, 0.0])), rng);
+    push_tuft(out, p, tuft, norm(add(dir, [0.0, -0.30, 0.0])));
 }
 
 /// Raízes aparentes na base do tronco (carvalho), saindo e afundando.
@@ -609,8 +620,7 @@ fn spawn_foliage(
             // salgueiro: fios caídos com folíolos
             let n = 4 + level;
             for _ in 0..n {
-                strand(&mut out.mesh, to, h * rng.range(0.35, 0.55), rng);
-                out.leaves += 1;
+                strand(out, to, h * rng.range(0.35, 0.55), rng);
             }
         }
     }
@@ -638,9 +648,40 @@ fn hull_radius(env: &str, rho: f32, rho0: f32, rc: f32) -> f32 {
     rc * f
 }
 
+/// Empilha um tufo (e conta como folha).
+fn push_tuft(out: &mut Grown, at: [f32; 3], size: f32, axis: [f32; 3]) {
+    out.tufts.push(Tuft { at, axis, size });
+    out.leaves += 1;
+}
+
+/// Expande os tufos na malha (OBJ do preview e do launcher).
+pub fn bake_tufts(m: &mut Mesh, tufts: &[Tuft]) {
+    for (i, t) in tufts.iter().enumerate() {
+        let mut rng = Rng(0x9e37_79b9 ^ (i as u32).wrapping_mul(0x85eb_ca6b) | 1);
+        leaf_geo(m, t.at, t.size, t.axis, &mut rng);
+    }
+}
+
+/// Malha de um tufo único (tamanho 1, eixo +Y): o render desenha essa malha
+/// muitas vezes com matrizes diferentes em vez de assar cada tufo.
+pub fn tuft_mesh(seed: u32) -> Mesh {
+    let mut m = Mesh { pos: Vec::new(), nrm: Vec::new(), idx: Vec::new() };
+    let mut rng = Rng(seed | 1);
+    // malha única: pode ter bastante folha, o custo é pago uma vez por variante
+    leaf_geo_n(&mut m, [0.0, 0.0, 0.0], 1.0, [0.0, 1.0, 0.0], 40, &mut rng);
+    m
+}
+
 /// Card de folhagem: galhinho fino + folhas em planos cruzados (em vez de
 /// poliedro, que lê como pedra verde no preview sem textura).
-fn leaf_card(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], rng: &mut Rng) {
+fn leaf_geo(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], rng: &mut Rng) {
+    // folhas proporcionais ao tamanho do tufo
+    let n = ((8.0 + size * 18.0) as usize).clamp(14, 30);
+    leaf_geo_n(m, at, size, axis, n, rng);
+}
+
+/// Tufo com `n` folhas (a malha instanciada usa um n fixo e generoso).
+fn leaf_geo_n(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], n: usize, rng: &mut Rng) {
     let w = norm(axis);
     let helper = if w[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
     let u = norm(cross(helper, w));
@@ -649,8 +690,6 @@ fn leaf_card(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], rng: &mut Rn
     tube(m, at, c, size * 0.03, size * 0.018, 3);
     // folhas na casca de um elipsoide (Fibonacci): cada folha aponta para fora,
     // então elas não se cruzam nem entortam quando o tufo fica cheio
-    let n = (8.0 + size * 18.0) as usize;
-    let n = n.clamp(14, 30);
     for k in 0..n {
         let zz = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
         let ring = (1.0 - zz * zz).max(0.0).sqrt();
@@ -828,6 +867,7 @@ pub fn grow(
 
     let mut out = Grown {
         mesh: Mesh { pos: Vec::new(), nrm: Vec::new(), idx: Vec::new() },
+        tufts: Vec::new(),
         diameter: d,
         height: h,
         crown: rc,
@@ -1115,8 +1155,7 @@ pub fn grow(
         for &(_, q, _, outer) in &cells {
             let size = if outer { card0 * 1.50 } else { card0 * 1.20 };
             let axis = [rng.range(-0.25, 0.25), 1.0, rng.range(-0.25, 0.25)];
-            leaf_card(&mut out.mesh, q, size, axis, &mut rng);
-            out.leaves += 1;
+            push_tuft(&mut out, q, size, axis);
         }
         return out;
     }
@@ -1331,12 +1370,23 @@ mod tests {
                 };
                 let g = grow(a, sp.name, temp01, humid, stage, 0.8, age, 7 + variant);
                 assert!(
-                    !g.mesh.idx.is_empty(),
-                    "{} (variante {variant}) não gerou malha",
+                    !g.mesh.idx.is_empty() || !g.tufts.is_empty(),
+                    "{} (variante {variant}) não gerou malha nem tufos",
                     sp.name
                 );
             }
         }
+    }
+
+    #[test]
+    fn tufo_instanciavel() {
+        // a malha canônica serve para todas as instâncias...
+        let tm = tuft_mesh(1);
+        assert!(!tm.idx.is_empty(), "tufo canônico vazio");
+        // ...e o caminho do OBJ ainda assa os tufos na malha
+        let mut m = Mesh { pos: Vec::new(), nrm: Vec::new(), idx: Vec::new() };
+        bake_tufts(&mut m, &[Tuft { at: [0.0; 3], axis: [0.0, 1.0, 0.0], size: 0.5 }]);
+        assert!(!m.idx.is_empty(), "bake_tufts não gerou geometria");
     }
 
     #[test]
