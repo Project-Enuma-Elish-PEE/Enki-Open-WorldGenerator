@@ -174,7 +174,7 @@ impl Default for Tuning {
             h_gain_detail: 0.732,
             h_gain_hill: 0.680,
             scatter_stride: 2,
-            scatter_veg: 0.62,
+            scatter_veg: 0.95,
             scatter_animal: 0.045,
             scatter_grove: 420.0,
             disc_scale: 0.97,

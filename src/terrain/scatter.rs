@@ -78,13 +78,13 @@ const fn sp(
 /// Catálogo de espécies: nomes iguais aos modelos de `assets/nature/`.
 pub static SPECIES: &[Species] = &[
     // ---- árvores
-    sp("PineTree_Snow", Kind::Tree, (0.00, 0.32), (0.30, 1.00), 2600.0, 1.8, false, 1.2),
+    sp("PineTree_Snow", Kind::Tree, (0.00, 0.28), (0.30, 1.00), 2600.0, 1.8, false, 1.4),
     sp("BirchTree_Snow", Kind::Tree, (0.00, 0.30), (0.30, 0.90), 2400.0, 1.6, false, 0.9),
-    sp("BirchTree", Kind::Tree, (0.30, 0.62), (0.35, 0.85), 1900.0, 1.5, false, 1.0),
+    sp("BirchTree", Kind::Tree, (0.26, 0.55), (0.30, 0.78), 1900.0, 1.5, false, 1.1),
     sp("BirchTree_Autumn", Kind::Tree, (0.34, 0.58), (0.28, 0.65), 1600.0, 1.4, false, 0.5),
-    sp("CommonTree", Kind::Tree, (0.38, 0.82), (0.38, 0.92), 1800.0, 1.4, false, 1.3),
-    sp("PalmTree", Kind::Tree, (0.68, 1.00), (0.45, 1.00), 900.0, 1.0, false, 1.1),
-    sp("Willow", Kind::Tree, (0.30, 0.90), (0.40, 1.00), 1400.0, 0.8, true, 0.9),
+    sp("CommonTree", Kind::Tree, (0.36, 0.66), (0.38, 0.80), 1800.0, 1.4, false, 1.2),
+    sp("PalmTree", Kind::Tree, (0.70, 1.00), (0.52, 1.00), 900.0, 1.0, false, 1.3),
+    sp("Willow", Kind::Tree, (0.32, 0.80), (0.48, 1.00), 1400.0, 0.8, true, 1.2),
     // ---- arbustos e vegetação rasteira
     sp("Bush", Kind::Bush, (0.28, 0.95), (0.30, 0.95), 2600.0, 1.8, false, 0.8),
     sp("Bush_Snow", Kind::Bush, (0.00, 0.30), (0.25, 0.90), 2600.0, 1.6, false, 0.7),
@@ -210,7 +210,12 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
         let mut i = 0usize;
         while i < w.n {
             let k = j * w.n + i;
-            if w.mask[k] == 0 || w.height[k] <= w.sea + 1.0 {
+            // fora da forma, no mar ou dentro de rio/lago: nada nasce
+            if w.mask[k] == 0
+                || w.height[k] <= w.sea + 1.0
+                || w.water[k] > w.height[k] + 0.05
+                || w.river[k] > 0.02
+            {
                 i += stride;
                 continue;
             }
@@ -224,7 +229,7 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
             let hm = w.humid[k];
 
             // vegetação: mais densa no úmido (selva), rala no seco
-            let veg = tun().scatter_veg * grove * (0.55 + 0.75 * hm) * slope_mask(slope, 2.2);
+            let veg = tun().scatter_veg * grove * (0.45 + 1.15 * hm) * slope_mask(slope, 2.2);
             let r = hash01(k as u32 ^ seed);
             if r < veg {
                 if let Some(id) = pick(t, hm, h, slope, wet, false, k, seed) {

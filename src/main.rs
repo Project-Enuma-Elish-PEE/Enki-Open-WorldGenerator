@@ -458,11 +458,11 @@ struct App {
 fn target_height(kind: enki::terrain::scatter::Kind) -> f32 {
     use enki::terrain::scatter::Kind;
     match kind {
-        Kind::Tree => 9.0,
-        Kind::Bush => 2.2,
-        Kind::Grass => 0.7,
-        Kind::Rock => 1.4,
-        Kind::Animal => 1.5,
+        Kind::Tree => 32.0, // 3,5x a altura antiga (9 m)
+        Kind::Bush => 7.0,
+        Kind::Grass => 2.0,
+        Kind::Rock => 4.5,
+        Kind::Animal => 3.0,
     }
 }
 
@@ -516,7 +516,11 @@ fn build_prop_mesh(
         let s = q.scale * target_height(kind) / m.height();
         let (ca, sa) = (q.rot.cos(), q.rot.sin());
         let base = verts.len() as u32;
-        let (by, col) = (m.base_y(), kind_color(kind));
+        // variação de tom por espécie: árvores de biomas diferentes não ficam
+        // todas do mesmo verde
+        let hsh = ((q.species as u32).wrapping_mul(0x9e37_79b1) >> 16 & 255) as f32 / 255.0;
+        let shade = 0.72 + 0.55 * hsh;
+        let (by, col) = (m.base_y(), kind_color(kind).map(|c| (c * shade).min(1.0)));
         for (p, n) in m.pos.iter().zip(m.nrm.iter()) {
             let (px, pz) = (p[0] * s, p[2] * s);
             let (nx, nz) = (n[0], n[2]);
