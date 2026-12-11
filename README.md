@@ -327,8 +327,16 @@ O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
   cúpula larga, guarda-chuva, tufo baixo). O esqueleto cresce por atração
   (space colonization): pontos dentro da casca puxam os galhos até eles, então
   não sobra galho no lugar errado nem folha no vazio.
-- Nas pontas, cards de folhagem (galhinho fino + folhas em planos cruzados) em
-  vez de poliedros. Palmeira e salgueiro mantêm frondes e fios compostos.
+- A folhagem é distribuída em células espaciais (4 estratos × 9 setores × 3
+  camadas de raio), não na ordem das pontas do esqueleto: cada célula recebe
+  aglomerados, com Perlin para coerência e Collatz regulando o desvio. Cada
+  aglomerado se ancora no nó mais próximo, então toda folha tem galho.
+- Os cards de folhagem (galhinho fino + folhas em planos cruzados) ficam
+  menores no interior e maiores na camada externa, que fecha a silhueta.
+  Palmeira e salgueiro mantêm frondes e fios compostos.
+- O raio dos galhos cai quase linearmente com a profundidade e acompanha a
+  idade: árvores velhas afinam menos depois do tronco, então o esqueleto
+  aparece sob a folhagem.
 - O OBJ do preview separa `usemtl wood` (tronco/galhos) de `usemtl leaf`
   (copa), para o launcher desenhar madeira e folhagem em paletas diferentes.
 - No render, árvores usam 4 variantes procedurais por espécie (idade por

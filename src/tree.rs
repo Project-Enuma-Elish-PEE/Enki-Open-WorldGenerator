@@ -671,6 +671,7 @@ fn colonize(
     hull: &dyn Fn(f32) -> f32,
     n_attr: usize,
     root_r: f32,
+    age: f32,
     rng: &mut Rng,
 ) -> (Vec<([f32; 3], [f32; 3], f32)>, Vec<[f32; 3]>) {
     let mut nodes: Vec<[f32; 3]> = roots.to_vec();
@@ -756,22 +757,18 @@ fn colonize(
             })
         });
     }
-    let mut has_child = vec![false; nodes.len()];
-    for (a, _) in &edges {
-        has_child[*a] = true;
-    }
-    let tips: Vec<[f32; 3]> = (0..nodes.len())
-        .filter(|i| !has_child[*i])
-        .map(|i| nodes[i])
-        .collect();
+    // raio por profundidade: queda quase linear, e mais suave em árvores
+    // velhas (o tronco já engrossa com a idade; o galho acompanha)
+    let age_t = (age / 120.0).clamp(0.0, 1.0);
+    let fall = (0.13 - 0.05 * age_t).max(0.06);
     let segs = edges
         .iter()
         .map(|&(a, b)| {
-            let r = (root_r * 0.68f32.powi(depth[b] as i32)).max(0.02);
+            let r = (root_r * (1.0 - fall * depth[b] as f32).max(0.22)).max(0.02);
             (nodes[a], nodes[b], r)
         })
         .collect();
-    (segs, tips)
+    (segs, nodes)
 }
 
 /// Gera a árvore de um arquétipo para um clima e uma idade (anos efetivos).
@@ -918,14 +915,77 @@ pub fn grow(
         } else {
             trunk.last().unwrap().1.max(0.03)
         };
-        let (segs, tips_out) = colonize(&roots, h, hull0, &hull, n_attr, root_r, &mut rng);
+        let (segs, sk) = colonize(&roots, h, hull0, &hull, n_attr, root_r, age, &mut rng);
         for (from, to, r) in segs.iter().copied() {
             tube(&mut out.mesh, from, to, r, r * 0.7, 3);
             out.branches += 1;
         }
+        // ---- folhagem em células espaciais: estratos x setores x camadas.
+        // Nada de uma folha por ponta do esqueleto (as pontas se aglomeram):
+        // cada célula recebe aglomerados e se ancora no nó mais próximo.
+        let nz = crate::terrain::noise::Noise::new(seed ^ 0x5bd1_e995);
+        let n_strata = 4usize;
+        let n_sec = 9usize;
+        let n_lay = 3usize;
+        let d_rho = (1.0 - hull0).max(0.05) / n_strata as f32;
+        // (âncora, ponta do galhinho, profundidade relativa, camada externa)
+        let mut cells: Vec<([f32; 3], [f32; 3], f32, bool)> = Vec::new();
+        let mut ci = 0u32;
+        for st in 0..n_strata {
+            let rho = hull0 + (1.0 - hull0) * ((st as f32 + 0.5) / n_strata as f32);
+            let rmax = hull(rho);
+            for sec in 0..n_sec {
+                let ang_c = std::f32::consts::TAU * (sec as f32 + 0.5) / n_sec as f32;
+                for lay in 0..n_lay {
+                    ci += 1;
+                    // Collatz regula o desvio; Perlin dá coerência entre células
+                    let col = collatz_steps(ci as u64 + 11) as f32;
+                    let reg = (col * 0.618_033_9) % 1.0;
+                    let ang = ang_c
+                        + (reg - 0.5) * (std::f32::consts::TAU / n_sec as f32) * 0.85
+                        + 0.55 * nz.perlin(st as f32 * 1.7, lay as f32 * 2.3 + sec as f32 * 0.4);
+                    let lf = (lay as f32 + 0.5) / n_lay as f32; // 0.17..0.83
+                    let rr = rmax * (0.28 + 0.72 * lf) * (0.88 + 0.22 * reg);
+                    let y = h * rho + rng.range(-0.30, 0.30) * h * d_rho;
+                    let p = [ang.cos() * rr, y, ang.sin() * rr];
+                    // âncora: nó do esqueleto mais próximo (galho que sustenta)
+                    let mut best = 0usize;
+                    let mut bd = f32::MAX;
+                    for (i, n) in sk.iter().enumerate() {
+                        let dx = n[0] - p[0];
+                        let dy = n[1] - p[1];
+                        let dz = n[2] - p[2];
+                        let dd = dx * dx + dy * dy + dz * dz;
+                        if dd < bd {
+                            bd = dd;
+                            best = i;
+                        }
+                    }
+                    let a = sk[best];
+                    let span = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+                    let sl = (span[0] * span[0] + span[1] * span[1] + span[2] * span[2])
+                        .sqrt();
+                    let stem = sl.min(rc * 0.45).max(0.05);
+                    let dirv = if sl > 1e-4 {
+                        mul(span, 1.0 / sl)
+                    } else {
+                        [0.0, 1.0, 0.0]
+                    };
+                    let q = add(a, mul(dirv, stem));
+                    cells.push((a, q, (rr / rmax.max(1e-3)).min(1.0), lf > 0.6));
+                }
+            }
+        }
+        // os galhinhos das células são madeira: emite antes do marcador
+        let age_t = (age / 120.0).clamp(0.0, 1.0);
+        let card0 = (rc * 0.15).clamp(0.12, 0.90) * (0.85 + 0.35 * age_t);
+        for (a, q, _, _) in cells.iter().copied() {
+            tube(&mut out.mesh, a, q, card0 * 0.035, card0 * 0.022, 3);
+            out.branches += 1;
+        }
         // marca a madeira ANTES das folhas (senão elas herdam o material marrom)
         out.wood = out.mesh.idx.len();
-        // folhinhas em toda a extensão dos galhos, em roda
+        // folhinhas ao longo dos galhos, em roda (leitura do esqueleto)
         let mut branch_i = 0u32;
         for (from, to, r) in segs.iter().copied() {
             branch_i += 1;
@@ -937,36 +997,27 @@ pub fn grow(
             let helper = if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
             let u = norm(cross(helper, dir));
             let v = cross(dir, u);
-            let n_lv = if r < 0.07 { 6 } else { 4 };
+            let n_lv = if r < 0.07 { 3 } else { 2 };
             for k in 0..n_lv {
-                let t = (k as f32 + 0.6) / n_lv as f32;
+                let t = (k as f32 + 0.55) / n_lv as f32;
                 let p = add(from, mul(span, t));
                 let ang = (branch_i * n_lv + k) as f32 * 2.399_963_2;
                 let side = add(mul(u, ang.cos()), mul(v, ang.sin()));
-                let ll = (sl * 0.55).clamp(0.10, 0.80);
+                let ll = (sl * 0.45).clamp(0.06, 0.40);
                 leaflet(&mut out.mesh, p, add(p, mul(side, ll)), ll * 0.28);
             }
         }
-        let leaf_size = (rc * 0.30).clamp(0.20, 2.0);
-        // teto de cards: a copa não precisa de uma folha por ponta minúscula
-        let max_cards = ((60.0 + h * 4.0) as usize).clamp(40, 220);
-        // distribui as pontas: passo uniforme em vez de pegar só as primeiras
-        let stride = (tips_out.len() / max_cards.max(1)).max(1);
-        for t in tips_out.iter().copied().step_by(stride) {
-            // várias camadas cruzadas por ponta: volume em vez de face única
-            for j in 0..4 {
-                let axis = [
-                    rng.range(-0.5, 0.5),
-                    1.0,
-                    rng.range(-0.5, 0.5),
-                ];
+        // cards dentro das células: camada externa maior (fecha a silhueta)
+        for (_, q, _, outer) in cells.iter().copied() {
+            let size = if outer { card0 * 1.25 } else { card0 * 0.85 };
+            for j in 0..2 {
+                let axis = [rng.range(-0.5, 0.5), 1.0, rng.range(-0.5, 0.5)];
                 let axis = match j {
                     0 => axis,
                     1 => [axis[2], axis[1], -axis[0]],
-                    2 => [-axis[0], axis[1], -axis[2]],
-                    _ => [axis[2], -axis[1], axis[0]],
+                    _ => [-axis[0], axis[1], -axis[2]],
                 };
-                leaf_card(&mut out.mesh, t, leaf_size, axis, &mut rng);
+                leaf_card(&mut out.mesh, q, size, axis, &mut rng);
             }
             out.leaves += 1;
         }
