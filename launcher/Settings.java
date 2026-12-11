@@ -45,6 +45,9 @@ final class Settings {
     /** ajustes finos do gerador sobrescritos (chave -> valor); o resto usa o padrão do motor */
     final Map<String, String> tuning = new LinkedHashMap<>();
     String cacheDir = "cache";
+    /** tamanho da janela do launcher, lembrado entre execuções */
+    int winW = 1220;
+    int winH = 820;
 
     static Settings load() {
         Settings s = new Settings();
@@ -75,6 +78,8 @@ final class Settings {
         s.gpu = Boolean.parseBoolean(p.getProperty("gpu", String.valueOf(s.gpu)));
         s.simd = p.getProperty("simd", s.simd);
         s.cacheDir = p.getProperty("cacheDir", s.cacheDir);
+        s.winW = (int) num(p, "winW", s.winW);
+        s.winH = (int) num(p, "winH", s.winH);
         for (String k : p.stringPropertyNames()) {
             if (k.startsWith("tune.")) s.tuning.put(k.substring(5), p.getProperty(k));
         }
@@ -104,6 +109,8 @@ final class Settings {
         p.setProperty("gpu", String.valueOf(gpu));
         p.setProperty("simd", simd);
         p.setProperty("cacheDir", cacheDir);
+        p.setProperty("winW", String.valueOf(winW));
+        p.setProperty("winH", String.valueOf(winH));
         for (Map.Entry<String, String> e : tuning.entrySet()) {
             p.setProperty("tune." + e.getKey(), e.getValue());
         }

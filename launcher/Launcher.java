@@ -112,6 +112,8 @@ public final class Launcher extends JFrame {
             @Override
             public void windowClosing(WindowEvent e) {
                 collect();
+                s.winW = getWidth();
+                s.winH = getHeight();
                 s.save();
             }
         });
@@ -144,7 +146,8 @@ public final class Launcher extends JFrame {
         refreshWorlds();
         refreshMapFiles(null);
         syncWorldFileMode();
-        setSize(1220, 820);
+        Dimension scr = Toolkit.getDefaultToolkit().getScreenSize();
+        setSize(Math.max(900, Math.min(s.winW, scr.width)), Math.max(600, Math.min(s.winH, scr.height)));
         setLocationRelativeTo(null);
     }
 
@@ -781,8 +784,17 @@ public final class Launcher extends JFrame {
     private static JSpinner spin(Number v, Number min, Number max, Number step, String fmt) {
         JSpinner sp = new JSpinner(new SpinnerNumberModel(v, (Comparable) min, (Comparable) max, step));
         sp.setEditor(new JSpinner.NumberEditor(sp, fmt)); // sem separador de milhar
-        ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(8);
+        fitSpinner(sp);
+        sp.addChangeListener(e -> fitSpinner(sp));
         return sp;
+    }
+
+    /** caixa do spinner do tamanho do valor atual + uma folga */
+    private static void fitSpinner(JSpinner sp) {
+        JSpinner.DefaultEditor ed = (JSpinner.DefaultEditor) sp.getEditor();
+        javax.swing.JFormattedTextField f = ed.getTextField();
+        f.setColumns(Math.max(4, f.getText().length() + 3));
+        sp.revalidate();
     }
 
     private static Number num(JSpinner sp) {
