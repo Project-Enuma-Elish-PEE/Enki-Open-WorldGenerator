@@ -342,11 +342,13 @@ fn water_distance(w: &World) -> Vec<f32> {
 /// Distância mínima (m) entre dois props do mesmo tipo (Poisson disk).
 fn min_dist(kind: Kind) -> f32 {
     match kind {
-        Kind::Tree => 15.0,
-        Kind::Bush => 6.0,
-        Kind::Grass => 3.0,
-        Kind::Rock => 8.0,
-        Kind::Animal => 40.0,
+        Kind::Tree => 3.0,
+        Kind::Bush => 1.5,
+        Kind::Grass => 1.0,
+        Kind::Rock => 3.0,
+        // animais precisam de território; a vegetação já é espaçada pela
+        // grade de amostragem + espiral de Fibonacci
+        Kind::Animal => 25.0,
     }
 }
 
@@ -446,9 +448,12 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
     let mut spacing = Spacing::new(w.world);
     let mut out = Vec::new();
     for (q, fit) in bands.into_iter().flatten() {
-        if spacing.ok(q.x, q.z, species_kind(q.species), fit) {
-            out.push(q);
+        // a vegetação já é espaçada pela grade de amostragem + espiral de
+        // Fibonacci (copas podem encostar); só animais precisam de território
+        if species_kind(q.species) == Kind::Animal && !spacing.ok(q.x, q.z, Kind::Animal, fit) {
+            continue;
         }
+        out.push(q);
     }
     if dbg {
         eprintln!("[scatter] poisson {:.2}s ({} aceitos) · total {:.2}s", t_all.elapsed().as_secs_f32(), out.len(), t_all.elapsed().as_secs_f32());
@@ -497,13 +502,34 @@ fn candidates(
             let t = w.temp[k];
             let hm = w.humid[k];
 
+            // proximidade de relevo: mais denso em encostas, ralo no planalto
+            let relief = 0.5 + 0.5 * slope.clamp(0.0, 1.0);
+
             // vegetação: mais densa no úmido (selva), rala no seco; máscara fBm
-            let veg = tun().scatter_veg * grove * (0.55 + 0.95 * hm) * slope_mask(slope, 2.2);
+            // e fator exponencial perto de morro (deixa passagem nas planícies)
+            let veg = tun().scatter_veg * grove * (0.55 + 0.95 * hm)
+                * slope_mask(slope, 2.2)
+                * (1.7 * relief).exp();
             let r = hash01(k as u32 ^ seed);
-            if r < veg {
-                if let Some(id) = pick(t, hm, alt, slope, dist_agua, false, k, seed) {
+            let count = (veg.min(3.0) as usize) + ((veg - veg.floor()) > r) as usize;
+            for m in 0..count {
+                let km = (k as u32) ^ ((m as u32).wrapping_mul(0x9e37_79b1));
+                if let Some(id) = pick(t, hm, alt, slope, dist_agua, false, km as usize, seed) {
+                    // espiral de Fibonacci dentro da célula: ângulo áureo
+                    let ang = m as f32 * 2.399_963_2 + hash01(km ^ seed ^ 0x51ed_270b) * std::f32::consts::TAU;
+                    // raio do aglomerado em metros reais (no máximo 10 m):
+                    // a espiral garante que os troncos do mesmo aglomerado não
+                    // se encostem, e as copas podem se sobrepor
+                    let rad = if count > 1 {
+                        ((m as f32 + 0.5) / count as f32).sqrt() * 0.5 * cs.min(10.0)
+                    } else {
+                        0.0
+                    };
+                    let (px, pz) = (x + ang.cos() * rad, z + ang.sin() * rad);
+                    let ph = w.ground_at(px, pz);
                     let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, dist_agua);
-                    out.push((place(x, z, h, cs, id, k, seed), fit));
+                    // o espaçamento fino já é o da espiral; nada de checar o grid
+                    out.push((place(px, pz, ph, cs * 0.2, id, km as usize, seed), fit));
                 }
             }
             // animais: raros, presos a chão utilizável

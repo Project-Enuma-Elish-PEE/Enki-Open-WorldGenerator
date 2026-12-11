@@ -42,6 +42,23 @@ pub struct Tv {
     pub col: [f32; 3],
 }
 
+/// Instância de um modelo de prop: espécie, posição, altura desejada (m) e rotação.
+#[derive(Clone, Copy)]
+pub struct PropInst {
+    pub species: u16,
+    pub pos: [f32; 3],
+    pub height: f32,
+    pub rot: f32,
+}
+
+/// Modelo de uma espécie já na GPU.
+struct PropModel {
+    vb: wgpu::Buffer,
+    ib: wgpu::Buffer,
+    icount: u32,
+    height: f32,
+}
+
 
 
 #[repr(C)]
@@ -181,8 +198,10 @@ pub struct Renderer {
     draw: Vec<u32>,
     frame: u64,
     view_dist: f32,
-    // ---- props (marcadores) ----
-    props: Option<(wgpu::Buffer, wgpu::Buffer, u32)>,
+    // ---- props instanciados ----
+    prop_pipe: wgpu::RenderPipeline,
+    prop_models: HashMap<u16, PropModel>,
+    prop_draw: Vec<(u16, wgpu::Buffer, u32)>,
     // ---- céu ----
     sky_bind: wgpu::BindGroup,
     /// 1 = skybox carregado; 0 = usa o gradiente procedural
@@ -304,6 +323,60 @@ impl Renderer {
             attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32],
         };
 
+        let p_sh = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("props"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("props.wgsl").into()),
+        });
+        let prop_pvb = wgpu::VertexBufferLayout {
+            array_stride: 24,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3],
+        };
+        let prop_ivb = wgpu::VertexBufferLayout {
+            array_stride: 32,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![2 => Float32x3, 3 => Float32x2, 4 => Float32x3],
+        };
+        let prop_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("props-pipe"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &p_sh,
+                entry_point: Some("vs"),
+                buffers: &[Some(prop_pvb), Some(prop_ivb)],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &p_sh,
+                entry_point: Some("fs"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let terrain_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("terrain-pipe"),
             layout: Some(&layout),
@@ -424,7 +497,9 @@ impl Renderer {
             draw: Vec::new(),
             frame: 0,
             view_dist: 20_000.0,
-            props: None,
+            prop_pipe,
+            prop_models: HashMap::new(),
+            prop_draw: Vec::new(),
             sky_bind,
             sky_flag,
         }
@@ -634,15 +709,62 @@ impl Renderer {
         }
     }
 
-    /// Define a malha dos props (modelos já transformados). Vazio limpa.
-    pub fn set_props_mesh(&mut self, verts: &[Tv], idx: &[u32]) {
-        if idx.is_empty() {
-            self.props = None;
+    /// Define os props desenhados. Os modelos de cada espécie são carregados
+    /// uma vez e cada prop vira uma instância (sem duplicar geometria).
+    pub fn set_props(&mut self, list: &[PropInst]) {
+        use std::collections::HashMap as Map;
+        self.prop_draw.clear();
+        if list.is_empty() {
             return;
         }
-        let vb = self.make_buf("props-vb", bytemuck::cast_slice(verts), wgpu::BufferUsages::VERTEX);
-        let ib = self.make_buf("props-ib", bytemuck::cast_slice(idx), wgpu::BufferUsages::INDEX);
-        self.props = Some((vb, ib, idx.len() as u32));
+        // agrupa por espécie (ordem determinística: por id)
+        let mut groups: Map<u16, Vec<[f32; 8]>> = Map::new();
+        for q in list {
+            let mdl = match self.prop_models.get(&q.species) {
+                Some(m) => m,
+                None => {
+                    let name = crate::terrain::scatter::species_name(q.species);
+                    let Some(path) = crate::terrain::scatter::model_obj(name) else { continue };
+                    let Ok(m) = crate::obj::load(&path) else { continue };
+                    if m.idx.is_empty() {
+                        continue;
+                    }
+                    // modelo: posição + normal (6 floats por vértice)
+                    let mut data: Vec<f32> = Vec::with_capacity(m.pos.len() * 6);
+                    for (p, n) in m.pos.iter().zip(m.nrm.iter()) {
+                        data.extend_from_slice(&[p[0], p[1], p[2], n[0], n[1], n[2]]);
+                    }
+                    let vb = self.make_buf("prop-model-vb", bytemuck::cast_slice(&data), wgpu::BufferUsages::VERTEX);
+                    let ib = self.make_buf("prop-model-ib", bytemuck::cast_slice(&m.idx), wgpu::BufferUsages::INDEX);
+                    self.prop_models.insert(
+                        q.species,
+                        PropModel { vb, ib, icount: m.idx.len() as u32, height: m.height() },
+                    );
+                    self.prop_models.get(&q.species).unwrap()
+                }
+            };
+            let s = q.height / mdl.height.max(1e-4);
+            let hsh = ((q.species as u32).wrapping_mul(0x9e37_79b1) >> 16 & 255) as f32 / 255.0;
+            let shade = 0.72 + 0.55 * hsh;
+            let kind = crate::terrain::scatter::species_kind(q.species);
+            let base: [f32; 3] = match kind {
+                crate::terrain::scatter::Kind::Tree => [0.20, 0.38, 0.17],
+                crate::terrain::scatter::Kind::Bush => [0.32, 0.42, 0.17],
+                crate::terrain::scatter::Kind::Grass => [0.52, 0.58, 0.26],
+                crate::terrain::scatter::Kind::Rock => [0.46, 0.45, 0.43],
+                crate::terrain::scatter::Kind::Animal => [0.62, 0.40, 0.20],
+            };
+            let col = [base[0] * shade, base[1] * shade, base[2] * shade];
+            let raw = groups.entry(q.species).or_default();
+            raw.push([q.pos[0], q.pos[1], q.pos[2], q.rot, s, col[0], col[1], col[2]]);
+        }
+        let mut ids: Vec<u16> = groups.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let raw = &groups[&id];
+            let ibuf = self.make_buf("prop-inst", bytemuck::cast_slice(raw), wgpu::BufferUsages::VERTEX);
+            self.prop_draw.push((id, ibuf, raw.len() as u32));
+        }
     }
 
     /// escolhe os chunks visíveis, constrói os que faltam (até `budget`) e monta a lista de desenho
@@ -788,12 +910,16 @@ impl Renderer {
                 pass.draw_indexed(0..m.icount, 0, 0..1);
             }
 
-            // props: cones marcadores (mesmo pipeline e formato do terreno)
-            if let Some((pvb, pib, pcount)) = &self.props {
-                pass.set_pipeline(&self.terrain_pipe);
-                pass.set_vertex_buffer(0, pvb.slice(..));
-                pass.set_index_buffer(pib.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..*pcount, 0, 0..1);
+            // props instanciados: um draw por espécie
+            if !self.prop_draw.is_empty() {
+                pass.set_pipeline(&self.prop_pipe);
+                for (id, ibuf, count) in &self.prop_draw {
+                    let m = &self.prop_models[id];
+                    pass.set_vertex_buffer(0, m.vb.slice(..));
+                    pass.set_vertex_buffer(1, ibuf.slice(..));
+                    pass.set_index_buffer(m.ib.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..m.icount, 0, 0..*count);
+                }
             }
 
             // água de trás para frente (mistura alfa); a lista está do mais perto ao mais longe
