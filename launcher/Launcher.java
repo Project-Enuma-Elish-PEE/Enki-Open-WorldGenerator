@@ -99,6 +99,7 @@ public final class Launcher extends JFrame {
     private final TableRowSorter<MapTableModel> mapSorter = new TableRowSorter<>(mapModel);
     private final JTextField mapFilter = new JTextField();
     private boolean loadingMaps;
+    private final JLabel mapSummary = new JLabel();
 
     // ---- aba avançada (gerada a partir de `enki params`) ----
     private final DefaultTableModel tuneModel =
@@ -285,10 +286,19 @@ public final class Launcher extends JFrame {
         JButton detach = new JButton("Janela");
         detach.setToolTipText("Abrir o mapa numa janela separada (redimensionável)");
         detach.addActionListener(e -> toggleMapWindow());
+        JButton delete = new JButton("Apagar");
+        delete.setToolTipText("Apagar os mapas selecionados");
+        delete.addActionListener(e -> deleteSelectedMaps());
+        JButton deleteWorld = new JButton("Apagar mundo");
+        deleteWorld.setToolTipText("Apagar a pasta inteira do mundo selecionado");
+        deleteWorld.addActionListener(e -> deleteSelectedWorlds());
+        JButton prune = new JButton("Limpar antigos…");
+        prune.setToolTipText("Manter só os N mundos mais novos (não precisa do .bin)");
+        prune.addActionListener(e -> pruneMaps());
 
         mapTable.setRowSorter(mapSorter);
         mapTable.setFillsViewportHeight(true);
-        mapTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        mapTable.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         mapTable.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting() && !loadingMaps) loadSelectedMap();
         });
@@ -324,6 +334,9 @@ public final class Launcher extends JFrame {
         bar.add(open);
         bar.add(reload);
         bar.add(detach);
+        bar.add(delete);
+        bar.add(deleteWorld);
+        bar.add(prune);
 
         JPanel left = new JPanel(new BorderLayout(4, 4));
         left.add(bar, BorderLayout.NORTH);
@@ -335,9 +348,14 @@ public final class Launcher extends JFrame {
 
         JPanel p = new JPanel(new BorderLayout());
         p.add(sp, BorderLayout.CENTER);
+        JPanel foot = new JPanel(new BorderLayout());
         JLabel hint = new JLabel("  (arraste um .ppm/.png para cá; cada mundo grava os mapas na própria pasta)");
         hint.setForeground(Color.GRAY);
-        p.add(hint, BorderLayout.SOUTH);
+        mapSummary.setForeground(Color.GRAY);
+        mapSummary.setBorder(new EmptyBorder(0, 6, 0, 6));
+        foot.add(hint, BorderLayout.WEST);
+        foot.add(mapSummary, BorderLayout.EAST);
+        p.add(foot, BorderLayout.SOUTH);
         return p;
     }
 
@@ -617,6 +635,7 @@ public final class Launcher extends JFrame {
         }
         mapModel.fireTableDataChanged();
         loadingMaps = false;
+        updateMapSummary();
         if (keep != null) {
             selectMapPath(keep);
         } else if (mapModel.getRowCount() > 0) {
@@ -633,13 +652,15 @@ public final class Launcher extends JFrame {
         String world = parent != null && !parent.equals(root) ? parent.getFileName().toString() : "out";
         String date = "?";
         long size = 0;
+        long millis = 0;
         try {
-            date = new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date(Files.getLastModifiedTime(f).toMillis()));
+            millis = Files.getLastModifiedTime(f).toMillis();
+            date = new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date(millis));
             size = Files.size(f);
         } catch (IOException ignored) {
             // arquivo sumiu entre a varredura e a leitura
         }
-        return new MapEntry(f.toAbsolutePath(), world, kind, date, size);
+        return new MapEntry(f.toAbsolutePath(), world, kind, date, size, millis);
     }
 
     private void loadSelectedMap() {
@@ -696,6 +717,161 @@ public final class Launcher extends JFrame {
         mapTable.scrollRectToVisible(mapTable.getCellRect(view, 0, true));
         loadingMaps = false;
         loadMapFile(f);
+    }
+
+    /** resumo de espaço: mundos, mapas e total em disco */
+    private void updateMapSummary() {
+        java.util.Set<Path> dirs = new java.util.HashSet<>();
+        long bytes = 0;
+        for (MapEntry e : mapModel.rows) {
+            dirs.add(e.path.getParent());
+            bytes += e.size;
+        }
+        mapSummary.setText(String.format(
+            "%d mundo(s) · %d mapa(s) · %.1f MB  ",
+            dirs.size(), mapModel.rows.size(), bytes / (1024.0 * 1024.0)));
+    }
+
+    private List<MapEntry> selectedEntries() {
+        List<MapEntry> out = new ArrayList<>();
+        for (int view : mapTable.getSelectedRows()) {
+            out.add(mapModel.rows.get(mapTable.convertRowIndexToModel(view)));
+        }
+        return out;
+    }
+
+    private boolean confirm(String msg) {
+        return JOptionPane.showConfirmDialog(this, msg, "Confirmar", JOptionPane.OK_CANCEL_OPTION)
+            == JOptionPane.OK_OPTION;
+    }
+
+    /** apaga só os arquivos selecionados (a pasta do mundo sai se ficar vazia) */
+    private void deleteSelectedMaps() {
+        List<MapEntry> sel = selectedEntries();
+        if (sel.isEmpty()) return;
+        if (!confirm("Apagar " + sel.size() + " mapa(s) selecionado(s)?")) return;
+        for (MapEntry e : sel) {
+            try {
+                Files.deleteIfExists(e.path);
+                removeEmptyParent(e.path);
+            } catch (IOException ex) {
+                append("não consegui apagar " + e.path.getFileName() + ": " + ex.getMessage());
+            }
+        }
+        refreshMapFiles(null);
+    }
+
+    /** apaga a pasta inteira do(s) mundo(s) selecionado(s); arquivos soltos saem sozinhos */
+    private void deleteSelectedWorlds() {
+        List<MapEntry> sel = selectedEntries();
+        if (sel.isEmpty()) return;
+        Path out = s.workDir().resolve("out").toAbsolutePath().normalize();
+        java.util.LinkedHashSet<Path> dirs = new java.util.LinkedHashSet<>();
+        java.util.List<Path> loose = new ArrayList<>();
+        for (MapEntry e : sel) {
+            Path d = e.path.getParent();
+            if (d != null && !d.equals(out) && d.startsWith(out)) dirs.add(d);
+            else loose.add(e.path);
+        }
+        long bytes = 0;
+        for (Path d : dirs) bytes += dirSize(d);
+        if (!confirm("Apagar " + dirs.size() + " mundo(s) (" + (bytes / (1 << 20)) + " MB) e "
+            + loose.size() + " arquivo(s) solto(s)?")) return;
+        for (Path d : dirs) {
+            try {
+                deleteTree(d);
+            } catch (IOException ex) {
+                append("não consegui apagar " + d.getFileName() + ": " + ex.getMessage());
+            }
+        }
+        for (Path f : loose) {
+            try {
+                Files.deleteIfExists(f);
+            } catch (IOException ex) {
+                append("não consegui apagar " + f.getFileName() + ": " + ex.getMessage());
+            }
+        }
+        refreshMapFiles(null);
+    }
+
+    /** mantém os N mundos mais novos e apaga o resto (independe dos .bin) */
+    private void pruneMaps() {
+        java.util.LinkedHashMap<Path, List<MapEntry>> groups = new java.util.LinkedHashMap<>();
+        for (MapEntry e : mapModel.rows) {
+            groups.computeIfAbsent(e.path.getParent(), k -> new ArrayList<>()).add(e);
+        }
+        if (groups.isEmpty()) return;
+        String v = JOptionPane.showInputDialog(
+            this,
+            "Manter os quantos mundos mais novos? (o resto dos mapas é apagado)",
+            String.valueOf(Math.min(5, groups.size())));
+        if (v == null) return;
+        int keep;
+        try {
+            keep = Math.max(0, Integer.parseInt(v.trim()));
+        } catch (NumberFormatException ex) {
+            return;
+        }
+        List<Path> dirs = new ArrayList<>(groups.keySet());
+        dirs.sort((a, b) -> Long.compare(newest(groups.get(b)), newest(groups.get(a))));
+        if (keep >= dirs.size()) return;
+        List<Path> doomed = dirs.subList(keep, dirs.size());
+        Path out = s.workDir().resolve("out").toAbsolutePath().normalize();
+        long bytes = 0;
+        int files = 0;
+        for (Path d : doomed) {
+            files += groups.get(d).size();
+            bytes += d.equals(out) ? groups.get(d).stream().mapToLong(e -> e.size).sum() : dirSize(d);
+        }
+        if (!confirm("Manter " + keep + " mundo(s) e apagar " + doomed.size() + " ("
+            + files + " mapa(s), " + (bytes / (1 << 20)) + " MB)?")) return;
+        for (Path d : doomed) {
+            try {
+                if (d.equals(out)) {
+                    for (MapEntry e : groups.get(d)) Files.deleteIfExists(e.path);
+                } else {
+                    deleteTree(d);
+                }
+            } catch (IOException ex) {
+                append("não consegui apagar " + d.getFileName() + ": " + ex.getMessage());
+            }
+        }
+        refreshMapFiles(null);
+    }
+
+    private static long newest(List<MapEntry> es) {
+        return es.stream().mapToLong(e -> e.millis).max().orElse(0);
+    }
+
+    private void removeEmptyParent(Path f) throws IOException {
+        Path out = s.workDir().resolve("out").toAbsolutePath().normalize();
+        Path parent = f.getParent();
+        if (parent == null || parent.equals(out) || !parent.startsWith(out)) return;
+        try (Stream<Path> st = Files.list(parent)) {
+            if (st.findAny().isEmpty()) Files.delete(parent);
+        }
+    }
+
+    private static long dirSize(Path d) {
+        try (Stream<Path> st = Files.walk(d)) {
+            return st.filter(Files::isRegularFile).mapToLong(f -> {
+                try {
+                    return Files.size(f);
+                } catch (IOException e) {
+                    return 0;
+                }
+            }).sum();
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    private static void deleteTree(Path d) throws IOException {
+        try (Stream<Path> st = Files.walk(d)) {
+            for (Path p : st.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(p);
+            }
+        }
     }
 
     /** janela separada, redimensionável, que acompanha o mapa atual */
@@ -979,13 +1155,16 @@ public final class Launcher extends JFrame {
         final String kind;
         final String date;
         final long size;
+        /** data em milissegundos (ordenação e limpeza, independente do texto) */
+        final long millis;
 
-        MapEntry(Path path, String world, String kind, String date, long size) {
+        MapEntry(Path path, String world, String kind, String date, long size, long millis) {
             this.path = path;
             this.world = world;
             this.kind = kind;
             this.date = date;
             this.size = size;
+            this.millis = millis;
         }
     }
 

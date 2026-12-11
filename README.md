@@ -217,6 +217,11 @@ diferentes do padrão são passados como `--set` e ficam salvos no
 `launcher.properties`. Painéis divisíveis, console redimensionável, mapa em
 janela separada e arrastar-e-soltar de `.bin`/`.ppm`/`.png` na janela.
 
+A aba Mapa é também um gerenciador: mostra mundo, tipo, data e tamanho de cada
+mapa (mesmo que o `.bin` do mundo já não exista), com filtro, total em disco e
+ações para apagar os selecionados, apagar o mundo inteiro ou *limpar antigos*
+mantendo só os N mundos mais novos.
+
 ```bash
 cd launcher
 javac -d out *.java
