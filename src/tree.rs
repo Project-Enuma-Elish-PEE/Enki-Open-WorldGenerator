@@ -478,29 +478,24 @@ fn frond(m: &mut Mesh, at: [f32; 3], dir0: [f32; 3], len: f32, rng: &mut Rng) {
 
 /// Fio caído (salgueiro): galho fino pendente com folíolos ao longo.
 fn strand(m: &mut Mesh, at: [f32; 3], len: f32, rng: &mut Rng) {
-    let segs = 3;
+    let segs = 2;
     let mut p = at;
     let mut dir = norm([rng.range(-0.35, 0.35), -1.0, rng.range(-0.35, 0.35)]);
-    let mut n = 0u32;
+    let tuft = (len * 0.16).clamp(0.09, 0.38);
     for _ in 0..segs {
         let q = add(p, mul(dir, len / segs as f32));
-        // base perpendicular ao fio: folíolos em roda, não num plano só
-        let helper = if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
-        let u = norm(cross(helper, dir));
-        let v = cross(dir, u);
-        for _ in 0..8 {
-            n += 1;
-            let t = rng.range(0.15, 0.95);
-            let pp = add(p, mul([q[0] - p[0], q[1] - p[1], q[2] - p[2]], t));
-            let ang = n as f32 * 2.399_963_2;
-            let side = add(mul(u, ang.cos()), mul(v, ang.sin()));
-            let ld = norm(add(side, [0.0, -0.25, 0.0]));
-            let ll = len * rng.range(0.06, 0.11);
-            leaflet(m, pp, add(pp, mul(ld, ll)), ll * 0.20);
+        let span = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+        let axis = norm(add(dir, [rng.range(-0.3, 0.3), -0.30, rng.range(-0.3, 0.3)]));
+        // tufos espaçados ao longo do fio: cobre o comprimento sem um folíolo
+        // por posição (fio comprido deixa de parecer cordão de contas)
+        for tt in [0.55f32] {
+            let pp = add(p, mul(span, tt));
+            leaf_card(m, pp, tuft, axis, rng);
         }
         p = q;
         dir = norm(add(dir, [0.0, -0.08, 0.0]));
     }
+    leaf_card(m, p, tuft, norm(add(dir, [0.0, -0.30, 0.0])), rng);
 }
 
 /// Raízes aparentes na base do tronco (carvalho), saindo e afundando.
@@ -612,7 +607,7 @@ fn spawn_foliage(
         }
         LeafStyle::Strand => {
             // salgueiro: fios caídos com folíolos
-            let n = 5 + 2 * level;
+            let n = 4 + level;
             for _ in 0..n {
                 strand(&mut out.mesh, to, h * rng.range(0.35, 0.55), rng);
                 out.leaves += 1;
@@ -650,25 +645,25 @@ fn leaf_card(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], rng: &mut Rn
     let helper = if w[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
     let u = norm(cross(helper, w));
     let v = cross(w, u);
-    let c = add(at, mul(w, size * 0.55));
+    let c = add(at, mul(w, size * 0.5));
     tube(m, at, c, size * 0.03, size * 0.018, 3);
-    // tufo: folhas espalhadas num elipsoide achatado ao longo do eixo
-    let n = 28;
+    // folhas na casca de um elipsoide (Fibonacci): cada folha aponta para fora,
+    // então elas não se cruzam nem entortam quando o tufo fica cheio
+    let n = (8.0 + size * 18.0) as usize;
+    let n = n.clamp(14, 30);
     for k in 0..n {
-        let z = rng.range(-1.0, 1.0);
-        let ring = (1.0 - z * z).max(0.0).sqrt();
-        let ang = k as f32 * 2.399_963_2 + rng.range(-0.4, 0.4);
-        let rr = ring * size * rng.range(0.28, 0.50);
-        let p = add(
-            c,
-            add(
-                add(mul(u, ang.cos() * rr), mul(v, ang.sin() * rr)),
-                mul(w, z * size * 0.50),
-            ),
-        );
-        let out = norm([p[0] - c[0], p[1] - c[1] + size * 0.08, p[2] - c[2]]);
-        let ll = size * rng.range(0.30, 0.42);
-        leaflet(m, p, add(p, mul(out, ll)), ll * 0.48);
+        let zz = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
+        let ring = (1.0 - zz * zz).max(0.0).sqrt();
+        let ang = k as f32 * 2.399_963_2 + rng.range(-0.15, 0.15);
+        let dir = norm(add(
+            add(mul(u, ang.cos() * ring), mul(v, ang.sin() * ring)),
+            mul(w, zz),
+        ));
+        let base = add(c, mul(dir, size * 0.50));
+        let ll = size * rng.range(0.40, 0.52);
+        let side = norm(cross(dir, if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] }));
+        let d2 = norm(add(dir, mul(side, rng.range(-0.25, 0.25))));
+        leaflet(m, base, add(base, mul(d2, ll)), ll * 0.50);
     }
 }
 
@@ -824,8 +819,8 @@ pub fn grow(
             base
         }
     } else {
-        // arbusto: copa do tamanho dele
-        (h * 0.55).max(0.2)
+        // arbusto: mais largo que alto (cresce para os lados)
+        (h * 0.85).max(0.25)
     };
     let hb = base_height(h, a.beta[0], a.beta[1], light);
 
@@ -905,13 +900,13 @@ pub fn grow(
         let stems = (4 + (age / 40.0) as usize).min(7);
         for s in 0..stems {
             let ang = s as f32 * 2.399_963_2 + rng.range(-0.5, 0.5);
-            // θ0 entre 22° e 58° com a vertical
-            let up = rng.range(58f32.to_radians().cos(), 22f32.to_radians().cos());
+            // θ0 entre 35° e 72° com a vertical: caule abre para os lados
+            let up = rng.range(72f32.to_radians().cos(), 35f32.to_radians().cos());
             let radial = (1.0 - up * up).max(0.0).sqrt();
             let dir = norm([ang.cos() * radial, up, ang.sin() * radial]);
-            let to = add([0.0, 0.0, 0.0], mul(dir, h * rng.range(0.35, 0.7)));
+            let to = add([0.0, 0.0, 0.0], mul(dir, h * rng.range(0.55, 0.95)));
             // caule fino de arbusto (nada de viga de 10 cm)
-            let r0 = (h * rng.range(0.012, 0.025)).max(0.006);
+            let r0 = (h * rng.range(0.008, 0.016)).max(0.004);
             tube(&mut out.mesh, [0.0, 0.0, 0.0], to, r0, r0 * 0.5, 4);
             tips.push((to, r0 * 0.5, dir));
         }
@@ -955,7 +950,7 @@ pub fn grow(
         }
         let n_attr = ((16.0 + h * 4.0) as usize).clamp(16, 180);
         let root_r = if trunk.is_empty() {
-            (d * 0.5).min(h * 0.02).max(0.012)
+            (d * 0.5).min(h * 0.012).max(0.008)
         } else {
             (trunk_r * 0.60).max(trunk.last().unwrap().1)
         };
@@ -1112,7 +1107,7 @@ pub fn grow(
         // um tufo por célula: o tufo já é 3D, não precisa de 3 cards no mesmo
         // ponto; a camada externa é maior e fecha a silhueta
         for &(_, q, _, outer) in &cells {
-            let size = if outer { card0 * 1.35 } else { card0 * 1.10 };
+            let size = if outer { card0 * 1.50 } else { card0 * 1.20 };
             let axis = [rng.range(-0.25, 0.25), 1.0, rng.range(-0.25, 0.25)];
             leaf_card(&mut out.mesh, q, size, axis, &mut rng);
             out.leaves += 1;

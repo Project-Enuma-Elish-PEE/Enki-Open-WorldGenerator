@@ -343,10 +343,16 @@ O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
 - `tools/render_tree.py` rasteriza o OBJ gerado (madeira/folha, 4 ângulos) para
   conferir silhueta sem abrir o launcher: `python3 tools/render_tree.py
   Olmo.obj saida.png` (requer numpy e Pillow).
-- Pendências conhecidas da folhagem: (1) em quantidades altas as folhas
-  entortam porque cada folíolo é um losango plano preso a uma direção; (2) o
-  salgueiro é difícil de vestir folha a folha por os fios serem muito longos -
-  candidato a folhagem por tufos ao longo do fio, não folíolos individuais.
+- Cada tufo é uma casca: as folhas seguem direções de Fibonacci num elipsoide
+  e apontam para fora, então não se cruzam nem entortam quando o tufo enche.
+  O número de folhas por tufo cresce com o tamanho do tufo.
+- Salgueiro: os fios caídos recebem tufos espaçados ao longo do comprimento
+  (não folíolo a folíolo), com o tamanho do tufo ligado ao comprimento do fio.
+- Arbusto cresce para os lados: copa mais larga que alta, caules abrindo entre
+  35° e 72° da vertical, não só mais folhas.
+- Pendências conhecidas: folíolo ainda é um losango plano (sem curvatura de
+  folha) e a folhagem assada na malha custa ~600 KB por variante - o próximo
+  passo é instanciar o tufo no render (uma malha + matrizes por árvore).
 - O OBJ do preview separa `usemtl wood` (tronco/galhos) de `usemtl leaf`
   (copa), para o launcher desenhar madeira e folhagem em paletas diferentes.
 - No render, árvores usam 4 variantes procedurais por espécie (idade por
