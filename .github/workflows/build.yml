@@ -1,7 +1,8 @@
 name: build
 
 # Compila o motor em cada sistema e monta o jar do launcher com o binário
-# embutido em native/<os>-<arch>/. Em tags v* os jars vão para a release.
+# embutido em native/<os>-<arch>/, e o APK do Android. Em tags v* os jars
+# e o APK vão para a release.
 on:
   push:
     branches: ['**']
@@ -84,10 +85,70 @@ jobs:
           path: EnkiLauncher-${{ matrix.target }}.jar
           if-no-files-found: error
 
+  android:
+    name: android (apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clona o repositório (SHA-256)
+        shell: bash
+        env:
+          # o repo é privado: o clone precisa do token do próprio Actions
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          # mesma autenticação que o actions/checkout usaria, sem expor o token
+          # na URL (o valor nunca é impresso no log)
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          g() { git -c http.extraheader="$AUTH" "$@"; }
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            g clone --depth 1 "$URL" .
+            g fetch --depth 1 origin "$GITHUB_REF"
+            git checkout --detach FETCH_HEAD
+          else
+            g clone --depth 1 --branch "$GITHUB_REF_NAME" "$URL" .
+          fi
+          echo "formato dos objetos: $(git rev-parse --show-object-format)"
+          echo "commit: $(git log -1 --format='%H %s')"
+          echo "github.sha: $GITHUB_SHA"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # SDK (licenças e plataformas que o AGP pode pedir) + NDK do cargo-ndk
+      - uses: android-actions/setup-android@v3
+      - uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27d
+          link-to-sdk: true
+      - name: Instala o cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Monta o APK (debug)
+        working-directory: android
+        env:
+          # o cargo-ndk procura o NDK nestas variáveis
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: enki-android
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
   release:
     name: release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: jar
+    needs: [jar, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -97,4 +158,6 @@ jobs:
           path: artifacts
       - uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/**/*.jar
+          files: |
+            artifacts/**/*.jar
+            artifacts/**/*.apk

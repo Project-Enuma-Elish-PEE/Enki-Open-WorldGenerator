@@ -281,7 +281,9 @@ gradle wrapper            # só na primeira vez (gera o ./gradlew)
 ```
 
 O `cargo ndk` compila **só a lib** (`--lib`): no Android não existe `main()`, e
-o binário do desktop não é construído para o alvo.
+o binário do desktop não é construído para o alvo. O workflow `build.yml` tem
+o job `android`: em qualquer push ele gera o APK como artefato do Actions, e
+em tags `v*` o APK vai junto dos jars na release.
 
 Estado atual do scaffold: janela/surface, ciclo de vida da Activity e o render
 do mundo já entram pelo mesmo `App`; entrada por toque, conexão com o servidor
