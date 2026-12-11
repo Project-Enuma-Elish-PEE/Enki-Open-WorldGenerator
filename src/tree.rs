@@ -169,6 +169,170 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+// ------------------------------------------------------------------ malha
+use crate::obj::Mesh;
+
+/// Árvore crescida: malha + medidas usadas.
+pub struct Grown {
+    pub mesh: Mesh,
+    /// diâmetro do tronco (m)
+    pub diameter: f32,
+    /// altura (m)
+    pub height: f32,
+    /// raio de copa (m)
+    pub crown: f32,
+    /// altura da base da copa (m)
+    pub base: f32,
+    /// quantos segmentos de galho entraram
+    pub branches: u32,
+    /// quantas folhas entraram
+    pub leaves: u32,
+}
+
+/// RNG determinístico pequeno (xorshift), mesmo estilo do resto do projeto.
+struct Rng(u32);
+impl Rng {
+    fn next(&mut self) -> f32 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.0 = x;
+        (x >> 8) as f32 / 16_777_216.0
+    }
+    fn range(&mut self, a: f32, b: f32) -> f32 {
+        a + (b - a) * self.next()
+    }
+}
+
+fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn mul(a: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+fn norm(a: [f32; 3]) -> [f32; 3] {
+    let l = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-6);
+    [a[0] / l, a[1] / l, a[2] / l]
+}
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// Tubo (tronco/galho): anel de `sides` vértices em cada ponta.
+#[allow(clippy::too_many_arguments)]
+fn tube(m: &mut Mesh, from: [f32; 3], to: [f32; 3], r0: f32, r1: f32, sides: usize) {
+    let axis = norm([to[0] - from[0], to[1] - from[1], to[2] - from[2]]);
+    let helper = if axis[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+    let u = norm(cross(axis, helper));
+    let v = cross(axis, u);
+    let base = m.pos.len() as u32;
+    for (c, r) in [(from, r0), (to, r1)] {
+        for k in 0..sides {
+            let a = k as f32 / sides as f32 * std::f32::consts::TAU;
+            let dir = add(mul(u, a.cos()), mul(v, a.sin()));
+            m.pos.push(add(c, mul(dir, r)));
+            m.nrm.push(norm(add(dir, mul(axis, -0.2))));
+        }
+    }
+    let sd = sides as u32;
+    for k in 0..sd {
+        let k1 = (k + 1) % sd;
+        m.idx.extend_from_slice(&[base + k, base + sd + k, base + k1, base + k1, base + sd + k, base + sd + k1]);
+    }
+}
+
+/// Folha simples: losango de duas faces viradas para cima e para baixo.
+fn leaf(m: &mut Mesh, at: [f32; 3], size: f32, ang: f32) {
+    let dir = [ang.cos(), 0.35, ang.sin()];
+    let u = norm(cross(dir, [0.0, 1.0, 0.0]));
+    let v = norm(cross(dir, u));
+    let base = m.pos.len() as u32;
+    for (du, dv) in [(0.0f32, -1.0f32), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0)] {
+        m.pos.push(add(at, add(mul(u, du * size), mul(v, dv * size * 0.45))));
+        m.nrm.push([0.0, 1.0, 0.0]);
+    }
+    m.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+
+/// Gera a árvore de um arquétipo para um clima e uma idade (anos efetivos).
+/// A idade escala diâmetro, altura, nº de níveis, galhos e folhas.
+pub fn grow(a: &Archetype, temp01: f32, humid: f32, stage: f32, light: f32, age: f32, seed: u32) -> Grown {
+    let t = temp_c(temp01);
+    let ft = f_temp(t, a.t[0], a.t[1], a.t[2]);
+    let fw = f_water(humid, a.w[0], a.w[1], a.w[2], a.w[3]);
+    // aptidão relativa: o estágio da espécie pesa no estabelecimento
+    let e = establishment(ft, fw, light, a.l_min) * weight(ft, fw, stage, mu(a.level)).max(0.0);
+    let d = diameter(a.d_max, a.r, e, age, a.m);
+    let h = height(a.h_max, a.a, d, a.b);
+    let rc = crown_radius(a.c, a.d, d, 0.3);
+    let hb = base_height(h, a.beta[0], a.beta[1], light);
+
+    let mut out = Grown {
+        mesh: Mesh { pos: Vec::new(), nrm: Vec::new(), idx: Vec::new() },
+        diameter: d,
+        height: h,
+        crown: rc,
+        base: hb,
+        branches: 0,
+        leaves: 0,
+    };
+    if e <= 1e-4 || h < 1.0 {
+        return out;
+    }
+
+    let mut rng = Rng(seed | 1);
+    // tronco principal: da base até o início da copa
+    let trunk_r = (d * 0.5).max(0.06);
+    let segs = 4;
+    let mut prev = [0.0f32, 0.0, 0.0];
+    for k in 1..=segs {
+        let f = k as f32 / segs as f32;
+        let tort = a.tort.to_radians() * rng.range(-1.0, 1.0);
+        let p = [tort.cos() * f * 0.6, hb * f, tort.sin() * f * 0.6];
+        tube(&mut out.mesh, prev, p, trunk_r * (1.0 - 0.25 * f), trunk_r * (1.0 - 0.30 * f), 6);
+        prev = p;
+    }
+
+    // níveis de galho crescem com a idade
+    let levels = (1 + (age / 18.0) as u32).clamp(1, 4);
+    let mut tips = vec![(prev, trunk_r * 0.7)];
+    for level in 0..levels {
+        let p_fork = fork_prob(a.delta, level);
+        let n = 2 + (p_fork * 2.0) as u32; // 2..4 galhos
+        let mut next = Vec::new();
+        for (tip, r) in tips.iter().copied() {
+            let radii: Vec<f32> = (0..n).map(|_| r * rng.range(0.55, 0.8)).collect();
+            let parent = parent_radius(&radii, a.alpha);
+            let _ = parent;
+            for (b, rr) in radii.iter().enumerate() {
+                // filotaxia: ângulo áureo na espiral, alternado nos outros arranjos
+                let ang = match a.phyllotaxis {
+                    "espiral" | "coroa" => (level * n + b as u32) as f32 * 2.399_963_2,
+                    "verticilo" => b as f32 * std::f32::consts::TAU / n as f32,
+                    _ => (level + b as u32) as f32 * std::f32::consts::PI,
+                };
+                let up = 0.55 + 0.35 * rng.next();
+                let len = h * 0.18 * (1.0 - level as f32 * 0.18) * rng.range(0.7, 1.2);
+                let dir = norm([ang.cos() * (1.0 - up).sqrt(), up, ang.sin() * (1.0 - up).sqrt()]);
+                let to = add(tip, mul(dir, len));
+                tube(&mut out.mesh, tip, to, *rr, *rr * 0.6, 5);
+                out.branches += 1;
+                next.push((to, rr * 0.6));
+                // folhas nas pontas: mais com idade e copa
+                let n_leaves = ((rc * age * 0.12).clamp(0.0, 14.0) as u32) + 1;
+                for _ in 0..n_leaves {
+                    let off = [rng.range(-0.3, 0.3) * rc, rng.range(0.0, 0.5), rng.range(-0.3, 0.3) * rc];
+                    leaf(&mut out.mesh, add(to, off), 0.25 + 0.02 * age, rng.range(0.0, std::f32::consts::TAU));
+                    out.leaves += 1;
+                }
+            }
+        }
+        tips = next;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +357,25 @@ mod tests {
         // da Vinci: raio do pai >= raio de um filho
         let r = parent_radius(&[0.3, 0.3, 0.3], 2.0);
         assert!(r >= 0.3);
+    }
+
+    #[test]
+    fn arvore_cresce_com_idade_e_é_determinística() {
+        let a = &ARCHETYPES[1]; // tr_sec
+        let y = grow(a, 0.75, 0.8, 0.5, 0.9, 8.0, 7);
+        let o = grow(a, 0.75, 0.8, 0.5, 0.9, 90.0, 7);
+        // mais velha = mais alta, mais galhos e mais folhas
+        assert!(o.height > y.height, "{} vs {}", o.height, y.height);
+        assert!(o.branches > y.branches);
+        assert!(o.leaves > y.leaves);
+        assert!(!o.mesh.idx.is_empty());
+        // mesma seed, mesma malha
+        let o2 = grow(a, 0.75, 0.8, 0.5, 0.9, 90.0, 7);
+        assert_eq!(o.mesh.idx, o2.mesh.idx);
+        assert_eq!(o.mesh.pos.len(), o2.mesh.pos.len());
+        // clima incompatível = sem árvore
+        let none = grow(a, 0.02, 0.5, 0.5, 0.9, 90.0, 7);
+        assert!(none.mesh.idx.is_empty());
     }
 
     #[test]
