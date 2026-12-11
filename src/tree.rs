@@ -480,14 +480,22 @@ fn strand(m: &mut Mesh, at: [f32; 3], len: f32, rng: &mut Rng) {
     let segs = 3;
     let mut p = at;
     let mut dir = norm([rng.range(-0.35, 0.35), -1.0, rng.range(-0.35, 0.35)]);
+    let mut n = 0u32;
     for _ in 0..segs {
         let q = add(p, mul(dir, len / segs as f32));
-        let side = norm(cross(dir, [0.0, 0.0, 1.0]));
-        let mid = mul(add(p, q), 0.5);
-        for sgn in [-1.0f32, 1.0] {
-            let ld = norm(add(mul(side, sgn), [0.0, -0.25, 0.0]));
-            let ll = len * 0.10;
-            leaflet(m, mid, add(mid, mul(ld, ll)), ll * 0.18);
+        // base perpendicular ao fio: folíolos em roda, não num plano só
+        let helper = if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+        let u = norm(cross(helper, dir));
+        let v = cross(dir, u);
+        for _ in 0..4 {
+            n += 1;
+            let t = rng.range(0.15, 0.95);
+            let pp = add(p, mul([q[0] - p[0], q[1] - p[1], q[2] - p[2]], t));
+            let ang = n as f32 * 2.399_963_2;
+            let side = add(mul(u, ang.cos()), mul(v, ang.sin()));
+            let ld = norm(add(side, [0.0, -0.25, 0.0]));
+            let ll = len * rng.range(0.06, 0.11);
+            leaflet(m, pp, add(pp, mul(ld, ll)), ll * 0.20);
         }
         p = q;
         dir = norm(add(dir, [0.0, -0.08, 0.0]));
@@ -603,7 +611,7 @@ fn spawn_foliage(
         }
         LeafStyle::Strand => {
             // salgueiro: fios caídos com folíolos
-            let n = 2 + (level as f32 * 0.5) as u32;
+            let n = 3 + level;
             for _ in 0..n {
                 strand(&mut out.mesh, to, h * rng.range(0.35, 0.55), rng);
                 out.leaves += 1;
@@ -633,7 +641,7 @@ fn leaf_card(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], rng: &mut Rn
     let v = cross(w, u);
     let end = add(at, mul(w, size * 0.9));
     tube(m, at, end, size * 0.035, size * 0.02, 3);
-    let n = 6;
+    let n = 9;
     for k in 0..n {
         let t = 0.2 + 0.8 * (k as f32 / n as f32);
         let p = add(at, mul(w, size * 0.9 * t));
@@ -886,17 +894,45 @@ pub fn grow(
             trunk.last().unwrap().1.max(0.03)
         };
         let (segs, tips_out) = colonize(&roots, h, hull0, &hull, n_attr, root_r, &mut rng);
+        let mut branch_i = 0u32;
         for (from, to, r) in segs {
             tube(&mut out.mesh, from, to, r, r * 0.7, 3);
             out.branches += 1;
+            branch_i += 1;
+            // folhinhas em toda a extensão do galho, em roda (não num plano só)
+            let span = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+            let sl = (span[0] * span[0] + span[1] * span[1] + span[2] * span[2])
+                .sqrt()
+                .max(0.05);
+            let dir = mul(span, 1.0 / sl);
+            let helper = if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
+            let u = norm(cross(helper, dir));
+            let v = cross(dir, u);
+            let n_lv = if r < 0.07 { 3 } else { 2 };
+            for k in 0..n_lv {
+                let t = (k as f32 + 0.6) / n_lv as f32;
+                let p = add(from, mul(span, t));
+                let ang = (branch_i * n_lv + k) as f32 * 2.399_963_2;
+                let side = add(mul(u, ang.cos()), mul(v, ang.sin()));
+                let ll = (sl * 0.35).clamp(0.08, 0.45);
+                leaflet(&mut out.mesh, p, add(p, mul(side, ll)), ll * 0.28);
+            }
         }
         out.wood = out.mesh.idx.len();
         let leaf_size = (rc * 0.16).clamp(0.12, 1.1);
         // teto de cards: a copa não precisa de uma folha por ponta minúscula
         let max_cards = ((30.0 + h * 2.0) as usize).clamp(16, 90);
         for t in tips_out.into_iter().take(max_cards) {
-            let axis = [rng.range(-0.4, 0.4), 1.0, rng.range(-0.4, 0.4)];
-            leaf_card(&mut out.mesh, t, leaf_size, axis, &mut rng);
+            // duas camadas cruzadas por ponta: volume em vez de face única
+            for j in 0..2 {
+                let axis = [
+                    rng.range(-0.5, 0.5),
+                    1.0,
+                    rng.range(-0.5, 0.5),
+                ];
+                let axis = if j == 0 { axis } else { [axis[2], axis[1], -axis[0]] };
+                leaf_card(&mut out.mesh, t, leaf_size, axis, &mut rng);
+            }
             out.leaves += 1;
         }
         return out;
@@ -1086,7 +1122,7 @@ mod tests {
         assert!(none.mesh.idx.is_empty());
         // aos 43 anos a copa volumétrica fica abaixo do teto de triângulos
         let m = grow(a, "CommonTree", 0.75, 0.8, 0.5, 0.9, 43.0, 7);
-        assert!(m.mesh.idx.len() < 12_000, "{} índices", m.mesh.idx.len());
+        assert!(m.mesh.idx.len() < 30_000, "{} índices", m.mesh.idx.len());
     }
 
     #[test]
