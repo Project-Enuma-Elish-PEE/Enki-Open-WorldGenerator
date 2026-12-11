@@ -109,6 +109,26 @@ pub fn dump_maps(
         }
     }
     eprintln!("[stats] inclinação máx {mx:.1} m/m · células >3 m/m: {cnt}");
-    eprintln!("[enki] mapas em {out}/{{biomas,relevo,agua}}.ppm");
+    // props (vegetação/animais) da mesma seed: texto simples, uma linha por objeto
+    let t0 = std::time::Instant::now();
+    let props = crate::terrain::scatter::scatter(w, p, 2);
+    let mut txt = String::with_capacity(props.len() * 40);
+    for q in &props {
+        let name = crate::terrain::scatter::species_name(q.species);
+        txt.push_str(&format!("{name} {:.1} {:.1} {:.1} {:.2} {:.3}\n", q.x, q.z, q.y, q.scale, q.rot));
+    }
+    std::fs::write(format!("{out}/props.txt"), txt).unwrap();
+    eprintln!(
+        "[props] {} objetos em {} espécies · {:.2}s",
+        props.len(),
+        {
+            let mut ids: Vec<u16> = props.iter().map(|q| q.species).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids.len()
+        },
+        t0.elapsed().as_secs_f32()
+    );
+    eprintln!("[enki] mapas em {out}/{{biomas,relevo,agua}}.ppm + props.txt");
 }
 

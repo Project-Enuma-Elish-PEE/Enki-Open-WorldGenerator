@@ -15,6 +15,7 @@ mod erosion;
 mod hydrology;
 mod noise;
 mod relief;
+pub mod scatter;
 mod shape;
 mod tectonics;
 mod util;
