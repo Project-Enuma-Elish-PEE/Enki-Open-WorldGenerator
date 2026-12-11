@@ -5,7 +5,7 @@ launcher em Java para testar o Enki. Nasceu como o `worldgen` do Temenanki e hoj
 é um projeto próprio.
 Sem assets: heightmap, água e cores saem só de matemática (hash/Perlin).
 
-Versão estável: **1.0.0**.
+Versão estável: **1.0.0** ([versionamento semântico](https://semver.org/lang/pt-BR/)).
 
 Mundo padrão: **disco de terra de ~28,96 km de lado**, 1500² células de geração
 (~19 m/célula). A malha 3D é feita em **chunks com LOD**, só dos trechos que a
@@ -282,3 +282,10 @@ interface.
 - LODs diferentes podem mostrar uma pequena mudança de sombreamento ao cruzar
   a fronteira;
 - sem vegetação, rochas ou normais em alta frequência; calibração visual manual.
+
+## Créditos
+
+- [levementesalgado](https://github.com/levementesalgado) — cálculos e visualizações de SIG no código
+- [Gabicnt](https://github.com/Gabicnt) — direção artística e QA
+
+O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
