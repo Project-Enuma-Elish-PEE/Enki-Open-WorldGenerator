@@ -217,11 +217,25 @@ O workflow `.github/workflows/build.yml` compila o motor e monta
 java -jar EnkiLauncher-linux-x86_64.jar
 ```
 
-O launcher extrai o binário para o diretório temporário e o executa como
-processo filho: o mundo gerado (que pode ter gigabytes) vive no processo do
-motor e volta para o SO quando ele termina, em vez de ficar preso na memória
-da JVM. Para conferir qual binário seria usado:
+O launcher extrai o binário para um cache fixo por SHA-256 do conteúdo
+(`~/.cache/enki/bin/<sha256>/enki`; no Windows, `%LOCALAPPDATA%\Enki\cache`),
+com escrita atômica (tmp + chmod + rename), e o executa como processo filho: o
+mundo gerado (que pode ter gigabytes) vive no processo do motor e volta para o
+SO quando ele termina, em vez de ficar preso na memória da JVM.
+
+O `cwd` do launcher é resolvido para uma pasta de trabalho explícita: se cair
+em `$HOME`, na raiz ou num lugar sem escrita (caso do duplo clique no `.jar`),
+usa a pasta de dados do usuário (`~/.local/share/enki`, `%APPDATA%\Enki` ou
+`~/Library/Application Support/Enki`). O motor roda com
+`.directory(workDir)` fixado, então `cache/` e `out/` nunca somem.
+
+Para conferir onde tudo fica:
+`java -jar EnkiLauncher-linux-x86_64.jar --where` e
 `java -jar EnkiLauncher-linux-x86_64.jar --extract-bin`.
+
+O motor emite progresso estruturado (`PROGRESS 0.42 erosao`, com flush
+imediato) durante a geração; o launcher mostra numa barra de progresso na
+barra de status em vez de inundar o console.
 
 `cargo build --release` também gera a biblioteca (`libenki.so` / `enki.dll`)
 com a ABI C de `src/native.rs`, para embutir o gerador em outros programas

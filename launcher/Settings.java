@@ -137,9 +137,48 @@ final class Settings {
         }
     }
 
-    /** pasta de trabalho do motor (cache/ e out/ ficam aqui) */
+    /** pasta de dados do usuário (usada quando o cwd não serve) */
+    static Path dataDir() {
+        String os = System.getProperty("os.name", "").toLowerCase();
+        String home = System.getProperty("user.home");
+        if (os.contains("win")) {
+            String app = System.getenv("APPDATA");
+            return Path.of(app != null ? app : home, "Enki");
+        }
+        if (os.contains("mac")) return Path.of(home, "Library", "Application Support", "Enki");
+        String xdg = System.getenv("XDG_DATA_HOME");
+        return (xdg != null && !xdg.isBlank() ? Path.of(xdg) : Path.of(home, ".local", "share")).resolve("enki");
+    }
+
+    /**
+     * pasta de trabalho do motor (cache/ e out/ ficam aqui). Um cwd relativo é
+     * resolvido a partir de onde o launcher foi iniciado; se cair em $HOME, na
+     * raiz ou num lugar sem escrita (duplo clique no .jar), usa a pasta de
+     * dados do usuário - mundo e mapas nunca somem nem vão parar em lugar errado.
+     */
     Path workDir() {
-        return Path.of(cwd).toAbsolutePath().normalize();
+        Path p = Path.of(cwd);
+        if (!p.isAbsolute()) p = Path.of(System.getProperty("user.dir")).resolve(p);
+        p = p.normalize();
+        Path home = Path.of(System.getProperty("user.home")).toAbsolutePath().normalize();
+        boolean bad = p.equals(home) || p.equals(home.getParent()) || p.getParent() == null;
+        if (!bad) {
+            try {
+                Files.createDirectories(p);
+                bad = !Files.isWritable(p);
+            } catch (IOException e) {
+                bad = true;
+            }
+        }
+        if (bad) {
+            p = dataDir();
+            try {
+                Files.createDirectories(p);
+            } catch (IOException ignored) {
+                // segue com o caminho; o erro real aparece ao rodar o motor
+            }
+        }
+        return p;
     }
 
     /** o que passar ao ProcessBuilder: caminho absoluto se houver pasta, senão o nome (PATH) */

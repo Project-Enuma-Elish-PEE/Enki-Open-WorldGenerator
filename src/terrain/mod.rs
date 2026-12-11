@@ -29,7 +29,7 @@ use noise::{clamp01, smoothstep, Fbm, Noise};
 use relief::{oct, Provinces};
 pub use shape::Shape;
 use tectonics::{build_tectonics, fault_effect, make_faults};
-use util::par_rows;
+use util::{par_rows, progress};
 
 pub struct Params {
     pub seed: u32,
@@ -191,6 +191,7 @@ pub fn generate(p: &Params) -> World {
     // ---- 1. relevo base + clima base (paralelo) ----
     // cada célula: [altura, temperatura ao nível do mar, umidade]
     mark!("setup");
+    progress(0.08, "clima base");
     let (clim_t, clim_h, clim_dn) = climate_fields(p, world, n, backend);
     let mut base = vec![[0.0f32; 4]; nn];
     par_rows(&mut base, n, |j, row| {
@@ -251,22 +252,28 @@ pub fn generate(p: &Params) -> World {
 
     // ---- 2/3. drenagem inicial: precisamos de A para o Stream Power Law ----
     mark!("base+clima");
+    progress(0.22, "relevo base");
     let flood0 = priority_flood(&height, n, sea);
     let acc0 = dinf_accumulation(
         &height, &flood0.filled, &flood0.parent, &flood0.order, n, cell, tun().dinf_p,
     );
 
     mark!("flood0+acc0");
+    progress(0.28, "drenagem");
     // ---- 2. o cinzel: Stream Power Law -> difusão não-linear -> partículas ----
     if erode_on {
         stream_power(&mut height, &acc0, n, cell);
         mark!("  stream_power");
+        progress(0.32, "stream power");
         nonlinear_diffuse(&mut height, n, cell, backend);
         mark!("  diffuse");
+        progress(0.36, "difusão");
         erode(&mut height, n, p.droplets, p.seed, sea, cell);
         mark!("  droplets");
+        progress(0.72, "gotas");
         thermal_erode(&mut height, n, 30, cell * 0.38, 0.45);
         mark!("  thermal");
+        progress(0.76, "talude");
     }
     mark!("erosao");
     // as bordas não são geradas: o exterior do disco fica plano, sem erosão
@@ -288,6 +295,7 @@ pub fn generate(p: &Params) -> World {
     let lake = find_lakes(&mut height, filled, n, cell, sea, &noise);
 
     mark!("flood+lacos");
+    progress(0.82, "lagos");
     // ---- 5. rios por acúmulo de fluxo (D-Infinity + Manning + Hack) ----
     let acc = dinf_accumulation(
         &height, &flood.filled, &flood.parent, &flood.order, n, cell, tun().dinf_p,
@@ -299,6 +307,7 @@ pub fn generate(p: &Params) -> World {
     drop(flood); // 12 B/célula que não servem mais
 
     mark!("rios+ligacao");
+    progress(0.92, "rios");
     // ---- 6. água final ----
     let mut water = vec![sea; nn];
     for k in 0..nn {
@@ -310,6 +319,7 @@ pub fn generate(p: &Params) -> World {
     drop(lake);
 
     mark!("agua");
+    progress(0.95, "água");
     // ---- 7. clima: gradiente adiabático + insolação (aspecto) ----
     let lapse = tun().lapse_c_m / tun().t_span_c;
     let sun = {
@@ -334,6 +344,7 @@ pub fn generate(p: &Params) -> World {
     drop(q);
 
     mark!("clima+umidade");
+    progress(0.98, "clima");
     // ---- 8. biomas / cor final (paralelo) ----
     // fora da forma o mundo é recortado: sem terreno, sem cor
     let mask: Vec<u8> = landm.iter().map(|&l| (l > 0.5) as u8).collect();
@@ -351,5 +362,6 @@ pub fn generate(p: &Params) -> World {
         }
     });
     mark!("biomas");
+    progress(1.0, "biomas");
     World { color, ..w }
 }

@@ -1,6 +1,14 @@
 //! Utilidades pequenas: RNG determinístico, hashes e paralelismo por linhas.
 
+use std::io::Write;
 use std::thread;
+
+/// Linha de progresso estruturada (`PROGRESS 0.42 erosao`) com flush imediato:
+/// stdout em pipe é block-buffered e pareceria congelado sem isso.
+pub(crate) fn progress(frac: f32, stage: &str) {
+    println!("PROGRESS {:.2} {}", frac.clamp(0.0, 1.0), stage);
+    let _ = std::io::stdout().flush();
+}
 
 pub(crate) struct Rng(pub(crate) u32);
 

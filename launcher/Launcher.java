@@ -85,6 +85,7 @@ public final class Launcher extends JFrame {
     private final JButton stop = new JButton("Parar");
     private final JTextArea log = new JTextArea(12, 80);
     private final JLabel status = new JLabel(" pronto");
+    private final JProgressBar progressBar = new JProgressBar(0, 100);
     private int logFont = 12;
 
     // ---- mapa / mundos ----
@@ -196,10 +197,28 @@ public final class Launcher extends JFrame {
     }
 
     private JPanel statusBar() {
-        JPanel p = new JPanel(new BorderLayout());
+        progressBar.setStringPainted(true);
+        progressBar.setPreferredSize(new Dimension(360, 20));
+        progressBar.setString("");
+        JPanel p = new JPanel(new BorderLayout(8, 0));
         p.setBorder(new EmptyBorder(2, 8, 2, 8));
         p.add(status, BorderLayout.WEST);
+        p.add(progressBar, BorderLayout.EAST);
         return p;
+    }
+
+    /** linha "PROGRESS 0.42 erosao" do motor -> barra, sem poluir o console */
+    private void showProgress(String line) {
+        String[] f = line.trim().split("\\s+", 3);
+        try {
+            int pct = (int) Math.round(Double.parseDouble(f[1]) * 100);
+            String stage = f.length > 2 ? f[2] : "";
+            progressBar.setIndeterminate(false);
+            progressBar.setValue(Math.max(0, Math.min(100, pct)));
+            progressBar.setString(pct + "% " + stage);
+        } catch (RuntimeException ignored) {
+            // linha malformada: ignora
+        }
     }
 
     private JPanel consolePanel() {
@@ -516,13 +535,24 @@ public final class Launcher extends JFrame {
         collect();
         s.save();
         setRunning(true);
+        progressBar.setIndeterminate(true);
+        progressBar.setString("iniciando…");
         try {
             engine.run(
                 cmd,
                 s,
-                line -> SwingUtilities.invokeLater(() -> append(line)),
+                line -> SwingUtilities.invokeLater(() -> {
+                    if (line.startsWith("PROGRESS ")) {
+                        showProgress(line);
+                    } else {
+                        append(line);
+                    }
+                }),
                 () -> SwingUtilities.invokeLater(() -> {
                     setRunning(false);
+                    progressBar.setIndeterminate(false);
+                    progressBar.setValue(0);
+                    progressBar.setString("");
                     refreshWorlds();
                     if (cmd.equals("map")) refreshMapFiles(null);
                 }));
@@ -1242,6 +1272,14 @@ public final class Launcher extends JFrame {
     }
 
     public static void main(String[] args) {
+        // diagnóstico: mostra onde ficam o executável e os dados
+        if (args.length > 0 && args[0].equals("--where")) {
+            Settings st = Settings.load();
+            System.out.println("trabalho: " + st.workDir());
+            System.out.println("mundos:   " + st.cachePath());
+            System.out.println("mapas:    " + st.workDir().resolve("out"));
+            return;
+        }
         // diagnóstico: só extrai o binário embutido e imprime o caminho
         if (args.length > 0 && args[0].equals("--extract-bin")) {
             Path p = NativeBin.embedded();
