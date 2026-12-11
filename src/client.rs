@@ -1,0 +1,221 @@
+//! Cliente do Temenanki server: conecta, baixa os chunks ao redor do spawn e
+//! monta um `World` local para o visualizador renderizar.
+//!
+//! Protocolo v1 (ver `temenanki/server/src/main.rs`): HELLO, WORLD, REQ, CHUNK.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+
+use crate::terrain::World;
+
+const PROTO: u16 = 1;
+const CMD_REQ: u8 = 1;
+const CMD_QUIT: u8 = 2;
+const MSG_WORLD: u8 = 10;
+const MSG_CHUNK: u8 = 11;
+const MSG_ERR: u8 = 255;
+
+/// Cabeçalho do mundo enviado pelo servidor.
+pub struct WorldInfo {
+    /// células por lado do mundo completo
+    pub n: usize,
+    /// lado do mundo em metros
+    pub world: f32,
+    pub sea: f32,
+    /// células por lado de um chunk (passo 1)
+    pub chunk: usize,
+    /// spawn no mundo completo (metros)
+    pub spawn: (f32, f32),
+}
+
+pub struct Chunk {
+    pub cx: i32,
+    pub cz: i32,
+    pub step: u16,
+    pub g: usize,
+    pub height: Vec<f32>,
+    pub water: Vec<f32>,
+    pub river: Vec<f32>,
+    pub color: Vec<u8>,
+    pub mask: Vec<u8>,
+}
+
+fn read_exact(s: &mut TcpStream, buf: &mut [u8]) -> std::io::Result<()> {
+    s.read_exact(buf)
+}
+
+/// Lê o texto de uma mensagem ERR que começou em `hdr` (tipo + 2 bytes de tamanho).
+fn read_error(s: &mut TcpStream, hdr: &[u8]) -> std::io::Error {
+    let len = u16_at(hdr, 1) as usize;
+    let mut msg = vec![0u8; len];
+    let text = match read_exact(s, &mut msg) {
+        Ok(()) => String::from_utf8_lossy(&msg).into_owned(),
+        Err(e) => format!("erro do servidor (leitura falhou: {e})"),
+    };
+    std::io::Error::new(std::io::ErrorKind::Other, text)
+}
+
+fn u16_at(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes(b[o..o + 2].try_into().unwrap())
+}
+
+fn u32_at(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+
+fn f32_at(b: &[u8], o: usize) -> f32 {
+    f32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+
+/// Abre a conexão e faz o handshake. Devolve o stream e as informações do mundo.
+pub fn connect(addr: &str) -> std::io::Result<(TcpStream, WorldInfo)> {
+    let mut s = TcpStream::connect(addr)?;
+    s.set_nodelay(true)?;
+    s.write_all(b"TMNK")?;
+    s.write_all(&PROTO.to_le_bytes())?;
+
+    let mut hdr = [0u8; 27];
+    read_exact(&mut s, &mut hdr)?;
+    if hdr[0] == MSG_ERR {
+        return Err(read_error(&mut s, &hdr));
+    }
+    if hdr[0] != MSG_WORLD {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "resposta inesperada"));
+    }
+    let ver = u16_at(&hdr, 1);
+    if ver != PROTO {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("protocolo {ver} não suportado"),
+        ));
+    }
+    let info = WorldInfo {
+        n: u32_at(&hdr, 3) as usize,
+        world: f32_at(&hdr, 7),
+        sea: f32_at(&hdr, 11),
+        chunk: u32_at(&hdr, 15) as usize,
+        spawn: (f32_at(&hdr, 19), f32_at(&hdr, 23)),
+    };
+    Ok((s, info))
+}
+
+/// Pede um chunk (passo = LOD) e lê a resposta.
+pub fn fetch_chunk(s: &mut TcpStream, cx: i32, cz: i32, step: u16) -> std::io::Result<Chunk> {
+    let mut req = Vec::with_capacity(11);
+    req.push(CMD_REQ);
+    req.extend(cx.to_le_bytes());
+    req.extend(cz.to_le_bytes());
+    req.extend(step.to_le_bytes());
+    s.write_all(&req)?;
+
+    let mut hdr = [0u8; 13];
+    read_exact(s, &mut hdr)?;
+    if hdr[0] == MSG_ERR {
+        return Err(read_error(s, &hdr));
+    }
+    if hdr[0] != MSG_CHUNK {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "resposta inesperada"));
+    }
+    let g = u16_at(&hdr, 11) as usize;
+    let cnt = g * g;
+    let mut f = vec![0u8; 4 * cnt];
+    let mut height = vec![0.0f32; cnt];
+    let mut water = vec![0.0f32; cnt];
+    let mut river = vec![0.0f32; cnt];
+    read_exact(s, &mut f)?;
+    for k in 0..cnt {
+        height[k] = f32_at(&f, k * 4);
+    }
+    read_exact(s, &mut f)?;
+    for k in 0..cnt {
+        water[k] = f32_at(&f, k * 4);
+    }
+    read_exact(s, &mut f)?;
+    for k in 0..cnt {
+        river[k] = f32_at(&f, k * 4);
+    }
+    let mut color = vec![0u8; cnt * 3];
+    read_exact(s, &mut color)?;
+    let mut mask = vec![0u8; cnt];
+    read_exact(s, &mut mask)?;
+    Ok(Chunk {
+        cx,
+        cz,
+        step,
+        g,
+        height,
+        water,
+        river,
+        color,
+        mask,
+    })
+}
+
+/// Baixa uma região quadrada de chunks (passo 1) ao redor do spawn e monta um
+/// mundo local. `radius` = chunks para cada lado (1 = 3x3).
+pub fn fetch_region(addr: &str, radius: i32) -> std::io::Result<World> {
+    let (mut s, info) = connect(addr)?;
+    let cell = info.world / (info.n as f32 - 1.0);
+    let span = info.chunk; // células por chunk no passo 1
+    let ccx = (info.spawn.0 / (span as f32 * cell)).round() as i32;
+    let ccz = (info.spawn.1 / (span as f32 * cell)).round() as i32;
+    let max_c = ((info.n - 1) as f32 / span as f32).ceil() as i32;
+    // não pedir chunk fora do mundo: encolhe o raio até caber (região quadrada)
+    let radius = radius
+        .max(0)
+        .min(ccx)
+        .min(ccz)
+        .min(max_c - 1 - ccx)
+        .min(max_c - 1 - ccz)
+        .max(0);
+
+    let span_i = span as i32;
+    let side = ((2 * radius + 1) * span_i) as usize + 1;
+    let nn = side * side;
+    let mut w = World {
+        n: side,
+        world: (side - 1) as f32 * cell,
+        sea: info.sea,
+        height: vec![0.0; nn],
+        water: vec![0.0; nn],
+        river: vec![0.0; nn],
+        temp: vec![0.0; nn],
+        humid: vec![0.0; nn],
+        color: vec![[0, 0, 0]; nn],
+        mask: vec![0; nn],
+    };
+
+    eprintln!(
+        "[client] mundo {}² · chunk {} · buscando {} chunks ao redor do spawn ({:.0}, {:.0}) · raio {}",
+        info.n,
+        span,
+        (2 * radius + 1) * (2 * radius + 1),
+        info.spawn.0,
+        info.spawn.1,
+        radius
+    );
+    for dz in -radius..=radius {
+        for dx in -radius..=radius {
+            let c = fetch_chunk(&mut s, ccx + dx, ccz + dz, 1)?;
+            let g = c.g;
+            for b in 0..g {
+                for a in 0..g {
+                    let i = (dx + radius) as usize * span + a;
+                    let j = (dz + radius) as usize * span + b;
+                    if i >= side || j >= side {
+                        continue;
+                    }
+                    let dst = j * side + i;
+                    let src = b * g + a;
+                    w.height[dst] = c.height[src];
+                    w.water[dst] = c.water[src];
+                    w.river[dst] = c.river[src];
+                    w.color[dst] = [c.color[src * 3], c.color[src * 3 + 1], c.color[src * 3 + 2]];
+                    w.mask[dst] = c.mask[src];
+                }
+            }
+        }
+    }
+    let _ = s.write_all(&[CMD_QUIT]);
+    Ok(w)
+}

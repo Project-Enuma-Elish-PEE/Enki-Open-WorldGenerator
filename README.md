@@ -48,6 +48,8 @@ Opções:
 | `--world-file path` | — | carrega exatamente este `.bin`, sem checar equivalência; grade, tamanho e mar vêm do cabeçalho e `--seed/--size/--world/--droplets` não valem |
 | `--eye x,y,z --target x,y,z` | — | câmera do `shot` |
 | `--set chave=valor` | — | sobrescreve qualquer ajuste fino (repetível); `enki params` lista todos |
+| `--connect host:porta` | — | cliente: baixa os chunks do Temenanki server em vez de gerar/carregar o mundo |
+| `--radius N` | 2 | chunks ao redor do spawn ao conectar |
 
 Cada mundo grava os mapas na própria pasta, com um `info.txt` dos parâmetros:
 `out/<mundo>/{biomas,relevo,agua,props}.ppm` e `props.txt` (vegetação e animais

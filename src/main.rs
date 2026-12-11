@@ -1,4 +1,4 @@
-use enki::{maps, persist, render, terrain};
+use enki::{client, maps, persist, render, terrain};
 use render::{Camera, Renderer};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -37,6 +37,10 @@ struct Opts {
     world_file: Option<String>,
     /// sobrescritas de ajustes finos: `--set chave=valor`
     sets: Vec<(String, String)>,
+    /// conecta no Temenanki server em vez de gerar/carregar o mundo local
+    connect: Option<String>,
+    /// chunks ao redor do spawn ao conectar
+    radius: i32,
 }
 
 fn parse() -> Opts {
@@ -58,6 +62,8 @@ fn parse() -> Opts {
         speed: 8.0,
         world_file: None,
         sets: Vec::new(),
+        connect: None,
+        radius: 2,
     };
     o.p.droplets = 0; // 0 = automático (proporcional à grade), resolvido depois do laço
     let mut i = 2;
@@ -113,6 +119,8 @@ fn parse() -> Opts {
             "--world-file" => o.world_file = if v.trim().is_empty() { None } else { Some(v) },
             "--speed" => o.speed = v.parse().unwrap_or(8.0),
             "--simd" => std::env::set_var("WORLDGEN_SIMD", v),
+            "--connect" => o.connect = Some(v),
+            "--radius" => o.radius = v.parse().unwrap_or(2).clamp(0, 16),
             "--set" => match v.split_once('=') {
                 Some((k, val)) => o.sets.push((k.trim().to_string(), val.trim().to_string())),
                 None => eprintln!("[enki] --set espera chave=valor (recebi {v})"),
@@ -143,6 +151,16 @@ fn parse3(s: &str) -> [f32; 3] {
 /// carrega o mundo do cache em disco; se não houver (ou o gerador/parâmetros
 /// mudaram), gera e salva
 fn load_or_generate(o: &Opts) -> terrain::World {
+    // cliente do Temenanki server: baixa os chunks ao redor do spawn
+    if let Some(addr) = &o.connect {
+        match client::fetch_region(addr, o.radius) {
+            Ok(w) => return w,
+            Err(e) => {
+                eprintln!("[client] não consegui falar com {addr}: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     // arquivo escolhido à mão: carrega exatamente ele (grade, tamanho e mar vêm do
     // cabeçalho; --seed/--size/--world/--droplets não valem). Nunca gera outro no lugar.
     if let Some(path) = &o.world_file {
