@@ -29,6 +29,10 @@ Opções:
 | `--world m` | 28960 | lado do mundo em metros |
 | `--sea m` | 0 | nível do mar em metros |
 | `--temp C` | 0 | desvio de temperatura em °C (mundo mais quente/frio) |
+| `--shape forma` | disco | `disco`, `quadrado`, `retangulo`, `elipse` ou `poligono`; fora da forma o mundo é recortado (sem terreno) |
+| `--shape-aspect X` | 1 | proporção largura/altura (retângulo, elipse, polígono) |
+| `--shape-sides N` | 6 | lados do polígono (3..12) |
+| `--shape-round X` | 0 | arredondamento dos cantos do polígono (0 = vivo, 1 = círculo) |
 | `--no-erode` | — | pula as erosões (equivale a `NO_ERODE=1`) |
 | `--droplets N` | auto | gotas da erosão hidráulica; 0/omitido = 0,125 × `size²` (1500² → 281 mil) |
 | `--river X` | 1 | densidade de rios: >1 baixa o limiar de área e cria mais rios/afluentes; 0,2..8 |

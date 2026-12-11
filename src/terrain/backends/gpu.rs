@@ -381,9 +381,7 @@ async fn run(spec: &ClimateSpec) -> Option<(Vec<f32>, Vec<f32>, Vec<f32>, String
     for k in 0..nn {
         let fx = (k % spec.n) as f32 * inv;
         let fy = (k / spec.n) as f32 * inv;
-        let cx = fx - 0.5;
-        let cy = fy - 0.5;
-        let dist = (cx * cx + cy * cy).sqrt() * 2.0;
+        let dist = super::super::shape::distance(fx - 0.5, fy - 0.5, spec.shape, spec.aspect, spec.sides, spec.round);
         d.push(dist * spec.disc_scale + spec.coast_wobble * w[k]);
     }
     Some((t, h, d, info.name))

@@ -1,6 +1,7 @@
 //! Clima: campos de baixa frequência, insolação e sombra de chuva.
 
 use super::backends::{ClimateSpec, TerrainGenerator};
+use super::shape;
 use super::Params;
 use super::tuning::{tun, f3};
 use super::noise::{clamp01, Fbm, Noise};
@@ -52,6 +53,10 @@ pub(crate) fn climate_fields(p: &Params, world: f32, n: usize, backend: &dyn Ter
         d: (6_500.0, 5.0, 13.0, 3),
         disc_scale: tun().disc_scale,
         coast_wobble: tun().coast_wobble,
+        shape: p.shape,
+        aspect: p.aspect,
+        sides: p.sides,
+        round: p.round,
     };
     if let Some((t, h, d, ok)) = backend.climate(&spec) {
         if ok == [true; 3] {
@@ -88,8 +93,7 @@ pub(crate) fn climate_cpu(p: &Params, world: f32, n: usize) -> (Vec<f32>, Vec<f3
                 y / 24_000.0 + 5.0,
                 Fbm { octaves: 3, lacunarity: 2.0, gain: tun().h_gain_base },
             );
-            let (cx, cy) = (fx - 0.5, fy - 0.5);
-            let d = (cx * cx + cy * cy).sqrt() * 2.0;
+            let d = shape::dist_at(fx, fy, p);
             let dn = d * tun().disc_scale
                 + tun().coast_wobble * noise.fbm(x / 6500.0 + 5.0, y / 6500.0 + 13.0, f3());
             *o = [t, h, dn];

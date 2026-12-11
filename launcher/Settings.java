@@ -24,6 +24,14 @@ final class Settings {
     double sea = 0;
     /** desvio de temperatura em °C */
     double temp = 0;
+    /** forma do mundo: disco, quadrado, retangulo, elipse ou poligono */
+    String shape = "disco";
+    /** proporção largura/altura (retângulo, elipse, polígono) */
+    double aspect = 1.0;
+    /** lados do polígono (3..12) */
+    int sides = 6;
+    /** arredondamento do polígono (0 = cantos vivos, 1 = círculo) */
+    double round = 0.0;
     /** gotas de erosão; 0 = automático (0,125 por célula da grade) */
     int droplets = 0;
     /** multiplicador de densidade de rios: 1 = padrão, >1 = mais rios e afluentes */
@@ -65,6 +73,10 @@ final class Settings {
         s.world = dbl(p, "world", s.world);
         s.sea = dbl(p, "sea", s.sea);
         s.temp = dbl(p, "temp", s.temp);
+        s.shape = p.getProperty("shape", s.shape);
+        s.aspect = dbl(p, "aspect", s.aspect);
+        s.sides = (int) num(p, "sides", s.sides);
+        s.round = dbl(p, "round", s.round);
         s.droplets = (int) num(p, "droplets", s.droplets);
         s.river = dbl(p, "river", s.river);
         s.mesh = (int) num(p, "mesh", s.mesh);
@@ -96,6 +108,10 @@ final class Settings {
         p.setProperty("world", String.valueOf(world));
         p.setProperty("sea", String.valueOf(sea));
         p.setProperty("temp", String.valueOf(temp));
+        p.setProperty("shape", shape);
+        p.setProperty("aspect", String.valueOf(aspect));
+        p.setProperty("sides", String.valueOf(sides));
+        p.setProperty("round", String.valueOf(round));
         p.setProperty("droplets", String.valueOf(droplets));
         p.setProperty("river", String.valueOf(river));
         p.setProperty("mesh", String.valueOf(mesh));

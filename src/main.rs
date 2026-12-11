@@ -112,6 +112,13 @@ fn parse() -> Opts {
             "--river" => o.p.river = v.parse::<f32>().unwrap_or(1.0).clamp(0.2, 8.0),
             "--sea" => o.p.sea = v.parse().unwrap_or(0.0),
             "--temp" => o.p.temp = v.parse().unwrap_or(0.0),
+            "--shape" => match terrain::Shape::parse(&v) {
+                Some(sh) => o.p.shape = sh,
+                None => eprintln!("[enki] forma desconhecida: {v} (disco|quadrado|retangulo|elipse|poligono)"),
+            },
+            "--shape-aspect" => o.p.aspect = v.parse::<f32>().unwrap_or(1.0).clamp(0.2, 5.0),
+            "--shape-sides" => o.p.sides = v.parse().unwrap_or(6).clamp(3, 12),
+            "--shape-round" => o.p.round = v.parse::<f32>().unwrap_or(0.0).clamp(0.0, 1.0),
             "--mesh" => o.mesh = v.parse().unwrap_or(1024),
             "--world" => o.world = v.parse().unwrap_or(28_960.0),
             "--view" => o.view = v.parse().unwrap_or(0.0),
@@ -260,7 +267,9 @@ fn dump_maps(w: &terrain::World, out: &str) {
     }
     let mut mask = Vec::with_capacity(n * n * 3);
     for k in 0..n * n {
-        if w.water[k] > w.height[k] + 0.05 {
+        if w.mask[k] == 0 {
+            mask.extend_from_slice(&[0, 0, 0]);
+        } else if w.water[k] > w.height[k] + 0.05 {
             mask.extend_from_slice(&[70, 130, 170]);
         } else {
             let v = ((w.height[k] - hmin) / (hmax - hmin).max(1.0) * 255.0) as u8;
@@ -350,7 +359,7 @@ fn find_spawn(w: &terrain::World) -> (f32, f32) {
             let j = ((z / cs).round() as usize).min(w.n - 1);
             let k = w.idx(i, j);
             let h = w.height[k];
-            if h > w.sea + 3.0 && h < 250.0 && w.water[k] <= h + 0.05 && w.river[k] < 0.02 && w.slope(i, j) < 0.25 {
+            if w.mask[k] == 1 && h > w.sea + 3.0 && h < 250.0 && w.water[k] <= h + 0.05 && w.river[k] < 0.02 && w.slope(i, j) < 0.25 {
                 return (x, z);
             }
         }

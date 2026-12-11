@@ -57,6 +57,10 @@ public final class Launcher extends JFrame {
     private final JSpinner world = spin(s.world, 1000.0, 400_000.0, 1000.0, "0");
     private final JSpinner sea = spin(s.sea, -500.0, 500.0, 10.0, "0");
     private final JSpinner temp = spin(s.temp, -30.0, 30.0, 1.0, "0.0");
+    private final JComboBox<String> shape = new JComboBox<>(new String[] {"disco", "quadrado", "retangulo", "elipse", "poligono"});
+    private final JSpinner aspect = spin(s.aspect, 0.2, 5.0, 0.1, "0.00");
+    private final JSpinner sides = spin(s.sides, 3, 12, 1, "0");
+    private final JSpinner round = spin(s.round, 0.0, 1.0, 0.05, "0.00");
     private final JSpinner droplets = spin(s.droplets, 0, 20_000_000, 10_000, "0");
     private final JSpinner river = spin(s.river, 0.2, 8.0, 0.1, "0.0");
     private final JSpinner mesh = spin(s.mesh, 64, 8192, 64, "0");
@@ -142,6 +146,9 @@ public final class Launcher extends JFrame {
         add(statusBar(), BorderLayout.SOUTH);
         dropFiles(getRootPane());
 
+        shape.setSelectedItem(s.shape);
+        shape.addActionListener(e -> syncShapeMode());
+        syncShapeMode();
         setRunning(false);
         refreshWorlds();
         refreshMapFiles(null);
@@ -226,6 +233,11 @@ public final class Launcher extends JFrame {
         y = row(p, "Grade (células por lado)", size, y);
         y = row(p, "Tamanho do mundo (m)", world, y);
         y = row(p, "Nível do mar (m)", sea, y);
+        y = section(p, "Forma do mundo", y);
+        y = row(p, "Formato", shape, y);
+        y = row(p, "Proporção (largura/altura)", aspect, y);
+        y = row(p, "Lados do polígono", sides, y);
+        y = row(p, "Arredondamento (0..1)", round, y);
         y = row(p, "Gotas de erosão (0 = auto)", droplets, y);
         y = row(p, "Densidade de rios (1 = padrão)", river, y);
         y = section(p, "Clima", y);
@@ -490,6 +502,11 @@ public final class Launcher extends JFrame {
         s.world = num(world).doubleValue();
         s.sea = num(sea).doubleValue();
         s.temp = num(temp).doubleValue();
+        Object sh = shape.getSelectedItem();
+        s.shape = sh == null ? "disco" : sh.toString();
+        s.aspect = num(aspect).doubleValue();
+        s.sides = num(sides).intValue();
+        s.round = num(round).doubleValue();
         s.droplets = num(droplets).intValue();
         s.river = num(river).doubleValue();
         s.mesh = num(mesh).intValue();
@@ -736,12 +753,28 @@ public final class Launcher extends JFrame {
     /** com um .bin escolhido, os parâmetros de geração não valem: desabilita os campos */
     private void syncWorldFileMode() {
         boolean manual = !worldFile.getText().isBlank();
+        shape.setEnabled(!manual);
         for (JSpinner sp : new JSpinner[] {seed, size, world, sea, temp, droplets}) {
             sp.setEnabled(!manual);
             ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setEnabled(!manual);
         }
         rndSeed.setEnabled(!manual);
         cache.setEnabled(!manual);
+        syncShapeMode();
+    }
+
+    /** só os campos que a forma escolhida usa ficam habilitados */
+    private void syncShapeMode() {
+        boolean manual = !worldFile.getText().isBlank();
+        String sh = String.valueOf(shape.getSelectedItem());
+        boolean poly = "poligono".equals(sh);
+        boolean hasAspect = poly || "retangulo".equals(sh) || "elipse".equals(sh);
+        for (Object[] e : new Object[][] {{aspect, hasAspect}, {sides, poly}, {round, poly}}) {
+            JSpinner sp = (JSpinner) e[0];
+            boolean on = (Boolean) e[1] && !manual;
+            sp.setEnabled(on);
+            ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setEnabled(on);
+        }
     }
 
     private JPanel sizeRow() {
@@ -753,16 +786,21 @@ public final class Launcher extends JFrame {
     }
 
     private static int section(JPanel p, String title, int y) {
-        JLabel l = new JLabel(title);
-        l.setFont(l.getFont().deriveFont(Font.BOLD));
+        JLabel l = new JLabel(title.toUpperCase());
+        l.setFont(l.getFont().deriveFont(Font.BOLD, 13f));
+        l.setForeground(new Color(56, 84, 120));
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
         c.gridy = y;
         c.gridwidth = 2;
         c.anchor = GridBagConstraints.WEST;
-        c.insets = new Insets(y == 0 ? 0 : 12, 6, 2, 6);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.insets = new Insets(y == 0 ? 0 : 18, 6, 0, 6);
         p.add(l, c);
-        return y + 1;
+        c.gridy = y + 1;
+        c.insets = new Insets(1, 6, 4, 6);
+        p.add(new JSeparator(), c);
+        return y + 2;
     }
 
     private static int row(JPanel p, String label, JComponent comp, int y) {
@@ -774,7 +812,9 @@ public final class Launcher extends JFrame {
         p.add(new JLabel(label), c);
         c.gridx = 1;
         c.weightx = 1;
-        c.fill = GridBagConstraints.HORIZONTAL;
+        // spinners ficam no tamanho do valor (o columns dinâmico só aparece se
+        // a célula não esticar o componente); os campos de texto ocupam a linha
+        c.fill = comp instanceof JSpinner ? GridBagConstraints.NONE : GridBagConstraints.HORIZONTAL;
         p.add(comp, c);
         return y + 1;
     }

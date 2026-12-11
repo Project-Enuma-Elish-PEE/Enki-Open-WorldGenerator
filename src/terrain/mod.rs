@@ -15,6 +15,7 @@ mod erosion;
 mod hydrology;
 mod noise;
 mod relief;
+mod shape;
 mod tectonics;
 mod util;
 pub mod backends;
@@ -26,6 +27,7 @@ use erosion::{erode, nonlinear_diffuse, stream_power, thermal_erode};
 use hydrology::{carve_rivers, connect_water, dinf_accumulation, find_lakes, priority_flood};
 use noise::{clamp01, smoothstep, Fbm, Noise};
 use relief::{oct, Provinces};
+pub use shape::Shape;
 use tectonics::{build_tectonics, fault_effect, make_faults};
 use util::par_rows;
 
@@ -41,6 +43,14 @@ pub struct Params {
     pub river: f32,
     /// desvio de temperatura em °C (positivo = mundo mais quente)
     pub temp: f32,
+    /// forma do mundo (disco, quadrado, retângulo, elipse, polígono)
+    pub shape: Shape,
+    /// proporção largura/altura (retângulo, elipse, polígono)
+    pub aspect: f32,
+    /// lados do polígono (3..12)
+    pub sides: u32,
+    /// arredondamento do polígono (0 = cantos vivos, 1 = círculo)
+    pub round: f32,
 }
 
 impl Default for Params {
@@ -53,6 +63,10 @@ impl Default for Params {
             droplets: 280_000,
             river: 1.0,
             temp: 0.0,
+            shape: Shape::Disk,
+            aspect: 1.0,
+            sides: 6,
+            round: 0.0,
         }
     }
 }
@@ -71,6 +85,8 @@ pub struct World {
     pub temp: Vec<f32>,
     pub humid: Vec<f32>,
     pub color: Vec<[u8; 3]>,
+    /// 1 = dentro da forma do mundo, 0 = fora (recortado: sem terreno)
+    pub mask: Vec<u8>,
 }
 
 impl World {
@@ -319,13 +335,19 @@ pub fn generate(p: &Params) -> World {
 
     mark!("clima+umidade");
     // ---- 8. biomas / cor final (paralelo) ----
-    let w = World { n, world, sea, height, water, river, temp, humid, color: Vec::new() };
+    // fora da forma o mundo é recortado: sem terreno, sem cor
+    let mask: Vec<u8> = landm.iter().map(|&l| (l > 0.5) as u8).collect();
+    let w = World { n, world, sea, height, water, river, temp, humid, color: Vec::new(), mask };
     let mut color = vec![[0u8; 3]; nn];
     mark!("temp+umid");
     par_rows(&mut color, n, |j, row| {
         for (i, c) in row.iter_mut().enumerate() {
             let k = j * n + i;
-            *c = biome_color(&w, i, j, w.temp[k], w.humid[k], landm[k]);
+            *c = if w.mask[k] == 0 {
+                [0, 0, 0]
+            } else {
+                biome_color(&w, i, j, w.temp[k], w.humid[k], landm[k])
+            };
         }
     });
     mark!("biomas");

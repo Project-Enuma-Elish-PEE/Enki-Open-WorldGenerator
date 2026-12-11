@@ -476,6 +476,16 @@ impl Renderer {
         let mut idx: Vec<u32> = Vec::with_capacity(q * q * 6 + 4 * q * 12);
         for b in 0..q {
             for a in 0..q {
+                // fora da forma do mundo: sem terreno (recorte)
+                let (i0, j0) = (base_i + a * stride, base_j + b * stride);
+                let (i1, j1) = (i0 + stride, j0 + stride);
+                let inside = w.mask[w.idx(i0.min(n - 1), j0.min(n - 1))] == 1
+                    && w.mask[w.idx(i1.min(n - 1), j0.min(n - 1))] == 1
+                    && w.mask[w.idx(i0.min(n - 1), j1.min(n - 1))] == 1
+                    && w.mask[w.idx(i1.min(n - 1), j1.min(n - 1))] == 1;
+                if !inside {
+                    continue;
+                }
                 let ia = (b * g + a) as u32;
                 let ib = ia + 1;
                 let ic = ia + g as u32;
@@ -506,6 +516,9 @@ impl Renderer {
                 for dj in 0..stride {
                     for di in 0..stride {
                         let k = w.idx((i0 + di).min(n - 1), (j0 + dj).min(n - 1));
+                        if w.mask[k] == 0 {
+                            continue;
+                        }
                         if w.river[k] > 0.04 && w.height[k] > 1.0 {
                             continue;
                         }

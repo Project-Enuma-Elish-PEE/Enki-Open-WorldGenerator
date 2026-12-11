@@ -21,6 +21,12 @@ final class ProcessEngine implements Engine {
         add(a, "--world", f(s.world));
         add(a, "--sea", f(s.sea));
         add(a, "--temp", f(s.temp));
+        add(a, "--shape", s.shape);
+        if (!"disco".equals(s.shape) && !"quadrado".equals(s.shape)) add(a, "--shape-aspect", f(s.aspect));
+        if ("poligono".equals(s.shape)) {
+            add(a, "--shape-sides", String.valueOf(s.sides));
+            add(a, "--shape-round", f(s.round));
+        }
         if (s.droplets > 0) add(a, "--droplets", String.valueOf(s.droplets));
         add(a, "--river", f(s.river));
         add(a, "--mesh", String.valueOf(s.mesh));

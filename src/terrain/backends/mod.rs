@@ -15,6 +15,8 @@ pub mod simd;
 
 use std::sync::OnceLock;
 
+use super::shape::Shape;
+
 /// Constantes dos kernels de difusão (compartilhadas entre CPU e SIMD).
 pub(super) const DIFF_D0: f32 = 0.018;
 pub(super) const DIFF_DSLOPE: f32 = 0.55;
@@ -35,6 +37,10 @@ pub struct ClimateSpec {
     pub d: (f32, f32, f32, u32),
     pub disc_scale: f32,
     pub coast_wobble: f32,
+    pub shape: Shape,
+    pub aspect: f32,
+    pub sides: u32,
+    pub round: f32,
 }
 
 /// Campos calculados: os três vetores + quais realmente vieram da GPU.

@@ -17,7 +17,7 @@ use std::io::{self, BufWriter, Read, Write};
 compile_error!("o cache grava os f32 como estão na memória e assume little-endian");
 
 const MAGIC: &[u8; 8] = b"TMNKWRLD";
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 const HEADER: usize = 8 + 4 + 8 + 8 + 4 + 4; // magic, formato, chave, n, world, sea
 
 fn fnv1a(mut h: u64, bytes: &[u8]) -> u64 {
@@ -62,6 +62,10 @@ fn key(p: &Params) -> u64 {
     h = fnv1a(h, &p.droplets.to_le_bytes());
     h = fnv1a(h, &p.river.to_bits().to_le_bytes());
     h = fnv1a(h, &p.temp.to_bits().to_le_bytes());
+    h = fnv1a(h, &p.shape.code().to_le_bytes());
+    h = fnv1a(h, &p.aspect.to_bits().to_le_bytes());
+    h = fnv1a(h, &p.sides.to_le_bytes());
+    h = fnv1a(h, &p.round.to_bits().to_le_bytes());
     // ajustes finos (todos os parâmetros de Tuning)
     h = fnv1a(h, &crate::terrain::tuning::tun().fingerprint().to_le_bytes());
     // modos que mudam o resultado do gerador
@@ -105,6 +109,7 @@ pub fn save(dir: &str, p: &Params, w: &World) -> io::Result<String> {
             f.write_all(bytemuck::cast_slice(arr))?;
         }
         f.write_all(bytemuck::cast_slice(&w.color))?;
+        f.write_all(&w.mask)?;
         f.flush()?;
     }
     std::fs::rename(&tmp, &path)?;
@@ -141,7 +146,9 @@ fn read_body(f: &mut File, n: usize, world: f32, sea: f32) -> io::Result<World> 
     let humid = read_f32s(f, nn)?;
     let mut color = vec![[0u8; 3]; nn];
     f.read_exact(bytemuck::cast_slice_mut(&mut color))?;
-    Ok(World { n, world, sea, height, water, river, temp, humid, color })
+    let mut mask = vec![0u8; nn];
+    f.read_exact(&mut mask)?;
+    Ok(World { n, world, sea, height, water, river, temp, humid, color, mask })
 }
 
 /// Some(mundo) se existe cache válido para estes parâmetros; None se não existe
@@ -155,7 +162,7 @@ pub fn load(dir: &str, p: &Params) -> io::Result<Option<World>> {
     };
     let n = p.n;
     let nn = n * n;
-    if f.metadata()?.len() != (HEADER + nn * 4 * 5 + nn * 3) as u64 {
+    if f.metadata()?.len() != (HEADER + nn * 4 * 5 + nn * 3 + nn) as u64 {
         return Ok(None);
     }
     let mut head = [0u8; HEADER];
@@ -189,7 +196,7 @@ pub fn load_file(path: &str) -> io::Result<World> {
         return Err(bad(format!("grade inválida no cabeçalho: {n}")));
     }
     let nn = n * n;
-    if len != (HEADER + nn * 4 * 5 + nn * 3) as u64 {
+    if len != (HEADER + nn * 4 * 5 + nn * 3 + nn) as u64 {
         return Err(bad(format!("tamanho do arquivo não confere com a grade {n}x{n} (truncado ou de outra versão)")));
     }
     let world = f32::from_bits(u32_at(&head, 28));
