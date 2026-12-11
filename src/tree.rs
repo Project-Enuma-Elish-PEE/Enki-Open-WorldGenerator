@@ -487,7 +487,7 @@ fn strand(m: &mut Mesh, at: [f32; 3], len: f32, rng: &mut Rng) {
         let helper = if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
         let u = norm(cross(helper, dir));
         let v = cross(dir, u);
-        for _ in 0..4 {
+        for _ in 0..8 {
             n += 1;
             let t = rng.range(0.15, 0.95);
             let pp = add(p, mul([q[0] - p[0], q[1] - p[1], q[2] - p[2]], t));
@@ -611,7 +611,7 @@ fn spawn_foliage(
         }
         LeafStyle::Strand => {
             // salgueiro: fios caídos com folíolos
-            let n = 3 + level;
+            let n = 5 + 2 * level;
             for _ in 0..n {
                 strand(&mut out.mesh, to, h * rng.range(0.35, 0.55), rng);
                 out.leaves += 1;
@@ -641,7 +641,7 @@ fn leaf_card(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], rng: &mut Rn
     let v = cross(w, u);
     let end = add(at, mul(w, size * 0.9));
     tube(m, at, end, size * 0.035, size * 0.02, 3);
-    let n = 9;
+    let n = 14;
     for k in 0..n {
         let t = 0.2 + 0.8 * (k as f32 / n as f32);
         let p = add(at, mul(w, size * 0.9 * t));
@@ -908,7 +908,7 @@ pub fn grow(
             let helper = if dir[1].abs() < 0.9 { [0.0, 1.0, 0.0] } else { [1.0, 0.0, 0.0] };
             let u = norm(cross(helper, dir));
             let v = cross(dir, u);
-            let n_lv = if r < 0.07 { 3 } else { 2 };
+            let n_lv = if r < 0.07 { 6 } else { 4 };
             for k in 0..n_lv {
                 let t = (k as f32 + 0.6) / n_lv as f32;
                 let p = add(from, mul(span, t));
@@ -921,16 +921,21 @@ pub fn grow(
         out.wood = out.mesh.idx.len();
         let leaf_size = (rc * 0.16).clamp(0.12, 1.1);
         // teto de cards: a copa não precisa de uma folha por ponta minúscula
-        let max_cards = ((30.0 + h * 2.0) as usize).clamp(16, 90);
+        let max_cards = ((60.0 + h * 4.0) as usize).clamp(40, 220);
         for t in tips_out.into_iter().take(max_cards) {
-            // duas camadas cruzadas por ponta: volume em vez de face única
-            for j in 0..2 {
+            // várias camadas cruzadas por ponta: volume em vez de face única
+            for j in 0..4 {
                 let axis = [
                     rng.range(-0.5, 0.5),
                     1.0,
                     rng.range(-0.5, 0.5),
                 ];
-                let axis = if j == 0 { axis } else { [axis[2], axis[1], -axis[0]] };
+                let axis = match j {
+                    0 => axis,
+                    1 => [axis[2], axis[1], -axis[0]],
+                    2 => [-axis[0], axis[1], -axis[2]],
+                    _ => [axis[2], -axis[1], axis[0]],
+                };
                 leaf_card(&mut out.mesh, t, leaf_size, axis, &mut rng);
             }
             out.leaves += 1;
@@ -1122,7 +1127,7 @@ mod tests {
         assert!(none.mesh.idx.is_empty());
         // aos 43 anos a copa volumétrica fica abaixo do teto de triângulos
         let m = grow(a, "CommonTree", 0.75, 0.8, 0.5, 0.9, 43.0, 7);
-        assert!(m.mesh.idx.len() < 30_000, "{} índices", m.mesh.idx.len());
+        assert!(m.mesh.idx.len() < 120_000, "{} índices", m.mesh.idx.len());
     }
 
     #[test]
