@@ -760,10 +760,21 @@ impl Renderer {
         }
         let mut ids: Vec<u16> = groups.keys().copied().collect();
         ids.sort_unstable();
+        let mut total = 0u32;
         for id in ids {
             let raw = &groups[&id];
             let ibuf = self.make_buf("prop-inst", bytemuck::cast_slice(raw), wgpu::BufferUsages::VERTEX);
             self.prop_draw.push((id, ibuf, raw.len() as u32));
+            total += raw.len() as u32;
+        }
+        if std::env::var_os("DBG_TIME").is_some() {
+            let mut resumo: Vec<String> = self
+                .prop_draw
+                .iter()
+                .map(|(id, _, c)| format!("{}={}", crate::terrain::scatter::species_name(*id), c))
+                .collect();
+            resumo.sort();
+            eprintln!("[props] {total} instâncias · {}", resumo.join(" "));
         }
     }
 

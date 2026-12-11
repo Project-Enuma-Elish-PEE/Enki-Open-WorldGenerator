@@ -376,8 +376,8 @@ impl Spacing {
 
     /// `fit` (0..1) = aptidão × máscara de densidade: onde é alto o raio
     /// encolhe (floresta fechada), onde é baixo cresce (campo aberto).
-    fn ok(&mut self, x: f32, z: f32, kind: Kind, fit: f32) -> bool {
-        let d = min_dist(kind) * (1.55 - 1.05 * fit.clamp(0.0, 1.0));
+    fn ok(&mut self, x: f32, z: f32, kind: Kind, fit: f32, radius: f32) -> bool {
+        let d = min_dist(kind) * radius * (1.55 - 1.05 * fit.clamp(0.0, 1.0));
         let r = (d / self.cell).ceil() as i32;
         let gx = ((x / self.cell).floor() as i32).clamp(0, self.gw as i32 - 1);
         let gz = ((z / self.cell).floor() as i32).clamp(0, self.gw as i32 - 1);
@@ -404,9 +404,19 @@ impl Spacing {
     }
 }
 
-/// Distribui props pelo mundo: uma amostra a cada `stride` células decide por
-/// hash se tenta algo, a máscara de fBm modula a densidade, a espécie sai por
-/// aptidão e o Poisson disk cuida do espaçamento.
+/// Um estrato da floresta: o dossel fecha a copa e o sub-bosque usa a sombra.
+#[derive(Clone, Copy)]
+struct Layer {
+    /// só árvores de dossel (altura real >= 10 m)
+    canopy: bool,
+    /// multiplicador da densidade de vegetação
+    dens: f32,
+    /// multiplicador do raio do Poisson (maior = mais espaçado)
+    radius: f32,
+}
+
+/// Distribui props pelo mundo em camadas: primeiro o dossel, depois o
+/// sub-bosque/chão (que enxergam a sombra do dossel) e por fim os animais.
 pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
     let stride = tun().scatter_stride.max(1);
     let grove_scale = tun().scatter_grove.max(1.0);
@@ -414,14 +424,71 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
     let grove_f = Fbm { octaves: 3, lacunarity: 2.0, gain: 0.6 };
     let cs = w.cell_size() * stride as f32;
     let seed = p.seed.wrapping_mul(0x9e37_79b1);
-    let dbg = std::env::var_os("DBG_TIME").is_some();
-    let t_all = std::time::Instant::now();
     let wdist = water_distance(w);
-    if dbg {
-        eprintln!("[scatter] água {:.2}s", t_all.elapsed().as_secs_f32());
-    }
 
-    // fase 1 (paralela por faixas de linhas): candidatos na ordem global
+    // sombra do dossel numa grade grossa (64 m por célula)
+    let gsz = (w.world / 64.0).ceil() as usize + 2;
+    let mut shade = vec![0.0f32; gsz * gsz];
+
+    let mut out: Vec<Prop> = Vec::new();
+    let mut spacing = Spacing::new(w.world);
+    let layers = [
+        Layer { canopy: true, dens: 1.0, radius: 1.35 },
+        Layer { canopy: false, dens: 1.0, radius: 1.0 },
+    ];
+    for layer in layers {
+        let bands = candidate_bands(
+            w, &wdist, &noise, grove_f, grove_scale, stride, cs, seed, layer, &shade, gsz,
+        );
+        for (q, fit) in bands {
+            // a vegetação já é espaçada pela grade + Fibonacci; animais têm
+            // território próprio
+            if species_kind(q.species) == Kind::Animal
+                && !spacing.ok(q.x, q.z, Kind::Animal, fit, 1.0)
+            {
+                continue;
+            }
+            out.push(q);
+        }
+        // depois do dossel, guarda a sombra das copas para o sub-bosque
+        if layer.canopy {
+            for q in &out {
+                if species_kind(q.species) != Kind::Tree {
+                    continue;
+                }
+                let gi = ((q.x / 64.0) as usize).min(gsz - 1);
+                let gj = ((q.z / 64.0) as usize).min(gsz - 1);
+                shade[gj * gsz + gi] = (shade[gj * gsz + gi] + 0.12).min(1.0);
+            }
+        }
+    }
+    out
+}
+
+/// Sombra amostrada (vizinho mais próximo) da grade grossa.
+fn shade_at(shade: &[f32], gsz: usize, x: f32, z: f32, world: f32) -> f32 {
+    let _ = world;
+    let gi = ((x / 64.0) as usize).min(gsz - 1);
+    let gj = ((z / 64.0) as usize).min(gsz - 1);
+    shade[gj * gsz + gi]
+}
+
+/// Gera os candidatos de uma camada em paralelo por faixas de linhas,
+/// mantendo a ordem global (resultado determinístico).
+#[allow(clippy::too_many_arguments)]
+fn candidate_bands(
+    w: &World,
+    wdist: &[f32],
+    noise: &Noise,
+    grove_f: Fbm,
+    grove_scale: f32,
+    stride: usize,
+    cs: f32,
+    seed: u32,
+    layer: Layer,
+    shade: &[f32],
+    gsz: usize,
+) -> Vec<(Prop, f32)> {
     let threads = std::thread::available_parallelism().map_or(1, |v| v.get()).clamp(1, 16);
     let rows = (((w.n + threads - 1) / threads).div_ceil(stride)) * stride;
     let bands: Vec<Vec<(Prop, f32)>> = std::thread::scope(|s| {
@@ -429,36 +496,19 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
         let mut j0 = 0;
         while j0 < w.n {
             let j1 = (j0 + rows).min(w.n);
-            let wdist = &wdist;
-            let noise = &noise;
             hs.push(s.spawn(move || {
                 let mut out = Vec::new();
-                candidates(w, wdist, noise, grove_f, grove_scale, stride, cs, seed, j0, j1, &mut out);
+                candidates(
+                    w, wdist, noise, grove_f, grove_scale, stride, cs, seed, layer, shade, gsz,
+                    j0, j1, &mut out,
+                );
                 out
             }));
             j0 = j1;
         }
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
-
-    if dbg {
-        eprintln!("[scatter] candidatos {:.2}s ({} no total)", t_all.elapsed().as_secs_f32(), bands.iter().map(|b| b.len()).sum::<usize>());
-    }
-    // fase 2 (sequencial, determinística): Poisson disk na ordem global
-    let mut spacing = Spacing::new(w.world);
-    let mut out = Vec::new();
-    for (q, fit) in bands.into_iter().flatten() {
-        // a vegetação já é espaçada pela grade de amostragem + espiral de
-        // Fibonacci (copas podem encostar); só animais precisam de território
-        if species_kind(q.species) == Kind::Animal && !spacing.ok(q.x, q.z, Kind::Animal, fit) {
-            continue;
-        }
-        out.push(q);
-    }
-    if dbg {
-        eprintln!("[scatter] poisson {:.2}s ({} aceitos) · total {:.2}s", t_all.elapsed().as_secs_f32(), out.len(), t_all.elapsed().as_secs_f32());
-    }
-    out
+    bands.into_iter().flatten().collect()
 }
 
 /// Gera os candidatos de uma faixa de linhas (só leitura do mundo).
@@ -472,6 +522,9 @@ fn candidates(
     stride: usize,
     cs: f32,
     seed: u32,
+    layer: Layer,
+    shade: &[f32],
+    gsz: usize,
     j0: usize,
     j1: usize,
     out: &mut Vec<(Prop, f32)>,
@@ -481,7 +534,6 @@ fn candidates(
         let mut i = 0usize;
         while i < w.n {
             let k = j * w.n + i;
-            // fora da forma, no mar ou dentro de rio/lago: nada nasce
             if w.mask[k] == 0
                 || w.height[k] <= w.sea + 1.0
                 || w.water[k] > w.height[k] + 0.05
@@ -494,32 +546,29 @@ fn candidates(
             let alt = h - w.sea;
             let slope = w.slope(i, j);
             let (x, z) = w.pos(i, j);
-            // manchas de vegetação com contraste: >0.6 floresta fechada,
-            // <0.3 clareira de verdade
             let raw = 0.5 + 0.5 * noise.fbm(x / grove_scale + 11.0, z / grove_scale + 7.0, grove_f);
             let grove = 0.22 + 0.78 * smoothstep(0.28, 0.72, raw);
             let dist_agua = wdist[k];
             let t = w.temp[k];
             let hm = w.humid[k];
-
-            // proximidade de relevo: mais denso em encostas, ralo no planalto
             let relief = 0.5 + 0.5 * slope.clamp(0.0, 1.0);
 
-            // vegetação: mais densa no úmido (selva), rala no seco; máscara fBm
-            // e fator exponencial perto de morro (deixa passagem nas planícies)
+            // dossel não sofre sombra; sub-bosque e chão gostam dela (uns mais,
+            // outros menos), como numa sucessão ecológica
+            let sh = if layer.canopy { 0.0 } else { shade_at(shade, gsz, x, z, w.world) };
+            let light = if layer.canopy { 1.0 } else { 0.55 + 0.9 * sh };
+
             let veg = tun().scatter_veg * grove * (0.55 + 0.95 * hm)
                 * slope_mask(slope, 2.2)
-                * (1.7 * relief).exp();
+                * (1.7 * relief).exp()
+                * layer.dens
+                * light;
             let r = hash01(k as u32 ^ seed);
             let count = (veg.min(3.0) as usize) + ((veg - veg.floor()) > r) as usize;
             for m in 0..count {
                 let km = (k as u32) ^ ((m as u32).wrapping_mul(0x9e37_79b1));
-                if let Some(id) = pick(t, hm, alt, slope, dist_agua, false, km as usize, seed) {
-                    // espiral de Fibonacci dentro da célula: ângulo áureo
+                if let Some(id) = pick(t, hm, alt, slope, dist_agua, false, layer.canopy, km as usize, seed) {
                     let ang = m as f32 * 2.399_963_2 + hash01(km ^ seed ^ 0x51ed_270b) * std::f32::consts::TAU;
-                    // raio do aglomerado em metros reais (no máximo 10 m):
-                    // a espiral garante que os troncos do mesmo aglomerado não
-                    // se encostem, e as copas podem se sobrepor
                     let rad = if count > 1 {
                         ((m as f32 + 0.5) / count as f32).sqrt() * 0.5 * cs.min(10.0)
                     } else {
@@ -528,17 +577,18 @@ fn candidates(
                     let (px, pz) = (x + ang.cos() * rad, z + ang.sin() * rad);
                     let ph = w.ground_at(px, pz);
                     let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, dist_agua);
-                    // o espaçamento fino já é o da espiral; nada de checar o grid
                     out.push((place(px, pz, ph, cs * 0.2, id, km as usize, seed), fit));
                 }
             }
-            // animais: raros, presos a chão utilizável
-            let ani = tun().scatter_animal * slope_mask(slope, 0.9) * (0.4 + 0.8 * grove);
-            let ra = hash01(k as u32 ^ seed ^ 0x85eb_ca6b);
-            if ra < ani {
-                if let Some(id) = pick(t, hm, alt, slope, dist_agua, true, k, seed) {
-                    let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, dist_agua);
-                    out.push((place(x, z, h, cs, id, k, seed), fit));
+            // animais: só na camada de baixo, raros, presos a chão utilizável
+            if !layer.canopy {
+                let ani = tun().scatter_animal * slope_mask(slope, 0.9) * (0.4 + 0.8 * grove);
+                let ra = hash01(k as u32 ^ seed ^ 0x85eb_ca6b);
+                if ra < ani {
+                    if let Some(id) = pick(t, hm, alt, slope, dist_agua, true, false, k, seed) {
+                        let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, dist_agua);
+                        out.push((place(x, z, h, cs, id, k, seed), fit));
+                    }
                 }
             }
             i += stride;
@@ -561,11 +611,26 @@ fn place(x: f32, z: f32, h: f32, cs: f32, id: u16, k: usize, seed: u32) -> Prop 
 }
 
 /// Roleta determinística por aptidão entre as espécies de uma categoria.
-fn pick(t: f32, h: f32, alt: f32, slope: f32, dist_agua: f32, animal: bool, k: usize, seed: u32) -> Option<u16> {
+#[allow(clippy::too_many_arguments)]
+fn pick(
+    t: f32,
+    h: f32,
+    alt: f32,
+    slope: f32,
+    dist_agua: f32,
+    animal: bool,
+    canopy: bool,
+    k: usize,
+    seed: u32,
+) -> Option<u16> {
     let mut total = 0.0f32;
     let mut weights = [0.0f32; 64];
     for (id, s) in SPECIES.iter().enumerate() {
         if (s.kind == Kind::Animal) != animal {
+            continue;
+        }
+        // dossel = árvores altas; o resto vai para o sub-bosque/chão
+        if !animal && ((s.real_h >= 10.0) != canopy) {
             continue;
         }
         let wgt = s.weight * suitability(s, t, h, alt, slope, dist_agua);
