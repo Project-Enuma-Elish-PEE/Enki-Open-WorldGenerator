@@ -32,15 +32,22 @@ jobs:
       # depende de git.
       - name: Clona o repositório (SHA-256)
         shell: bash
+        env:
+          # o repo é privado: o clone precisa do token do próprio Actions
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
           URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          # mesma autenticação que o actions/checkout usaria, sem expor o token
+          # na URL (o valor nunca é impresso no log)
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          g() { git -c http.extraheader="$AUTH" "$@"; }
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            git clone --depth 1 "$URL" .
-            git fetch --depth 1 origin "$GITHUB_REF"
+            g clone --depth 1 "$URL" .
+            g fetch --depth 1 origin "$GITHUB_REF"
             git checkout --detach FETCH_HEAD
           else
-            git clone --depth 1 --branch "$GITHUB_REF_NAME" "$URL" .
+            g clone --depth 1 --branch "$GITHUB_REF_NAME" "$URL" .
           fi
           echo "formato dos objetos: $(git rev-parse --show-object-format)"
           echo "commit: $(git log -1 --format='%H %s')"
