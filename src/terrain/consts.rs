@@ -68,6 +68,11 @@ pub(crate) const MANNING_N: f32 = 0.035;
 pub(crate) const DEPTH_SCALE: f32 = 56.0;
 /// largura W = W_COEFF · Q^0.5 (Q em m³/s)
 pub(crate) const W_COEFF: f32 = 52.0;
+/// pincel de escavação do rio: sigma em células = (largura/célula) × RIVER_BRUSH.
+/// Pincel largo = margens suaves (mais barra de areia, menos paredão).
+pub(crate) const RIVER_BRUSH: f32 = 0.8;
+/// sigma mínimo em células (rios pequenos)
+pub(crate) const RIVER_BRUSH_MIN: f32 = 1.8;
 /// chuva efetiva [mm/ano] usada no acúmulo
 pub(crate) const RAIN_MM_YR: f32 = 900.0;
 /// Lei de Hack: L = HACK_C · A^HACK_H (A em km², L em km)

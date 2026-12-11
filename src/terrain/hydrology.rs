@@ -438,7 +438,7 @@ pub(crate) fn carve_rivers(
             .min(42.0);
         // L = c A^h (Hack): controla o comprimento/meandro do canal
         let l_km = HACK_C * a_km2.powf(HACK_H);
-        let sigma = (width / cell * 0.5).max(1.3);
+        let sigma = (width / cell * RIVER_BRUSH).max(RIVER_BRUSH_MIN);
         let intensity = 0.35 + 0.65 * clamp01(a_km2 / (60.0 / density.clamp(0.2, 8.0)));
 
         // meandro: desloca o centro por um campo suave (coerente entre vizinhos)

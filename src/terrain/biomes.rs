@@ -119,7 +119,7 @@ pub(crate) fn biome_color(w: &World, i: usize, j: usize, temp_local: f32, humid_
         0.0
     } else {
         let dh = h - wsurf;
-        let near = smoothstep(25.0, 1.0, dh) * smoothstep(-0.2, 0.4, dh);
+        let near = smoothstep(35.0, 1.0, dh) * smoothstep(-0.2, 0.4, dh);
         let curve = smoothstep(2.5, 5.0, ring as f32);
         let flat = smoothstep(6.0, 2.0, slope);
         near * flat * (0.4 + 0.6 * curve)
