@@ -13,7 +13,7 @@ mod climate;
 pub mod tuning;
 mod erosion;
 mod hydrology;
-mod noise;
+pub mod noise;
 mod relief;
 pub mod scatter;
 mod shape;

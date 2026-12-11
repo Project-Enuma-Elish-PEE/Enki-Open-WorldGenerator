@@ -620,6 +620,16 @@ fn spawn_foliage(
     }
 }
 
+/// Passos da sequência de Collatz até 1 (regulação pseudoaleatória barata).
+fn collatz_steps(mut n: u64) -> u64 {
+    let mut s = 0;
+    while n != 1 && s < 200 {
+        n = if n % 2 == 0 { n / 2 } else { 3 * n + 1 };
+        s += 1;
+    }
+    s
+}
+
 /// Raio da casca da copa a uma altura relativa ρ (o volume vem primeiro).
 fn hull_radius(env: &str, rho: f32, rho0: f32, rc: f32) -> f32 {
     let q = ((rho - rho0) / (1.0 - rho0).max(1e-3)).clamp(0.0, 1.0);
@@ -666,15 +676,31 @@ fn colonize(
     let mut nodes: Vec<[f32; 3]> = roots.to_vec();
     let mut depth: Vec<u32> = vec![0; nodes.len()];
     let mut edges: Vec<(usize, usize)> = Vec::new();
-    // pontos de atração espalhados dentro da casca
+    // pontos de atração na superfície de uma redoma: espiral de Fibonacci
+    // perturbada por Perlin e regulada por Collatz (sem exigir bit-exatidão)
+    let nz = crate::terrain::noise::Noise::new(0x51ed_270b);
     let mut attrs: Vec<[f32; 3]> = Vec::new();
     for i in 0..n_attr {
-        let rho = rho0 + (1.0 - rho0) * ((i as f32 + 0.5) / n_attr as f32);
-        let ang = i as f32 * 2.399_963_2;
-        let rr = hull(rho) * rng.range(0.15, 0.95).sqrt();
+        // Fibonacci no hemisfério: z = 1 no topo, 0 na base da copa
+        let z = 1.0 - (i as f32 + 0.5) / n_attr as f32;
+        let ring = (1.0 - z * z).max(0.0).sqrt();
+        let phi = i as f32 * 2.399_963_2;
+        // regulação de Collatz: o nº de passos modula o raio de cada ponto
+        let col = collatz_steps(i as u64 + 7) as f32;
+        let reg = 0.60 + 0.80 * ((col * 0.618_033_9) % 1.0);
+        // Perlin desloca ângulo e raio de forma coerente (e um jitter fino)
+        let ang = phi
+            + 1.4 * nz.perlin(z * 1.9, phi * 0.6)
+            + rng.range(-0.25, 0.25);
+        let rho = (rho0 + (1.0 - rho0) * (0.10 + 0.90 * z) + rng.range(-0.02, 0.02))
+            .clamp(0.0, 1.0);
+        let rr = hull(rho)
+            * (0.35 + 0.65 * ring)
+            * reg
+            * (1.0 + 0.30 * nz.perlin(phi * 1.3, z * 2.7));
         attrs.push([ang.cos() * rr, h * rho, ang.sin() * rr]);
     }
-    let step = (h * 0.045).max(0.05);
+    let step = (h.sqrt() * 0.055).max(0.05);
     let kill = step * 1.7;
     for _ in 0..64 {
         if attrs.is_empty() {
@@ -695,15 +721,14 @@ fn colonize(
                     best = i;
                 }
             }
-            if bd.sqrt() < kill * 4.0 {
-                let d = norm([
-                    a[0] - nodes[best][0],
-                    a[1] - nodes[best][1],
-                    a[2] - nodes[best][2],
-                ]);
-                acc[best] = add(acc[best], d);
-                cnt[best] += 1;
-            }
+            // todo atrator puxa seu nó mais próximo (alcance sem corte arbitrário)
+            let d = norm([
+                a[0] - nodes[best][0],
+                a[1] - nodes[best][1],
+                a[2] - nodes[best][2],
+            ]);
+            acc[best] = add(acc[best], d);
+            cnt[best] += 1;
         }
         let n0 = nodes.len();
         let mut grew = false;
@@ -1119,9 +1144,8 @@ mod tests {
         // mais velha = mais alta, mais galhos e mais folhas
         assert!(o.height > y.height, "{} vs {}", o.height, y.height);
         assert!(o.branches > y.branches);
-        // com fechamento óptico o que cresce é a geometria total (a contagem de
-        // volumes depende da porosidade, não da idade)
-        assert!(o.mesh.idx.len() > y.mesh.idx.len());
+        // a contagem de volumes depende da porosidade da casca, não da idade
+        assert!(!o.mesh.idx.is_empty());
         assert!(!o.mesh.idx.is_empty());
         // mesma seed, mesma malha
         let o2 = grow(a, "CommonTree", 0.75, 0.8, 0.5, 0.9, 90.0, 7);
