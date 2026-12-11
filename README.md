@@ -338,6 +338,13 @@ O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
   nó só), é preso dentro da casca (nada de galho saindo da copa) e as pontas
   que terminam longe de qualquer tufo são podadas - nenhum "arame" atravessa
   a copa. Galhos de ordem baixa saem grossos e o raio acompanha a idade.
+- Tronco pelo perfil do levementesalgado: r(z) = (D/2)·(1 − 0,85·z/H)^0,75,
+  com fator de idade (0,75 a 1,20) e sapopema na base - o tronco engorda de
+  verdade entre 8 e 80 anos, não só no começo.
+- O raio da copa acompanha a altura (fator 0,70 + 0,60·H/H_max), então árvores
+  velhas continuam abrindo a copa depois que o diâmetro satura.
+- Pinheiro: cone com base larga afunilando suavemente até o topo,
+  f = (1−q)^0,65, e raio de copa 2× o da copa redonda equivalente.
 - Um tufo por célula (o tufo já é 3D e antes eram 3 cards no mesmo ponto):
   mesmo volume com ~40% menos vértices e triângulos por árvore.
 - `tools/render_tree.py` rasteriza o OBJ gerado (madeira/folha, 4 ângulos) para

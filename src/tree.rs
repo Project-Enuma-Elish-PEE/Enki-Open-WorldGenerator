@@ -630,7 +630,7 @@ fn collatz_steps(mut n: u64) -> u64 {
 fn hull_radius(env: &str, rho: f32, rho0: f32, rc: f32) -> f32 {
     let q = ((rho - rho0) / (1.0 - rho0).max(1e-3)).clamp(0.0, 1.0);
     let f = match env {
-        "cone" => (1.0 - 0.85 * q).max(0.12),               // cone inclinado
+        "cone" => (1.0 - q).max(0.0).powf(0.65),             // cone: base larga, topo fino
         "guarda" => 0.30 + 0.70 * q,                        // guarda-chuva
         "coluna" => 0.26 + 0.74 * (std::f32::consts::PI * q).sin().powf(0.75),
         _ => 0.22 + 0.78 * (std::f32::consts::PI * q).sin(), // cúpula larga
@@ -811,10 +811,12 @@ pub fn grow(
         height(a.h_max, a.a, d, a.b).min(1.0)
     };
     let rc = if sil.has_trunk {
-        let base = crown_radius(a.c, a.d, d, 0.3);
+        // R_c cresce com a altura: em árvores velhas a copa continua abrindo
+        let hf = (h / a.h_max).clamp(0.0, 1.2);
+        let base = crown_radius(a.c, a.d, d, 0.3) * (0.70 + 0.60 * hf);
         // conífera: a saia do cone é mais larga que a copa redonda equivalente
         if sil.env == Some("cone") {
-            base * 1.7
+            base * 2.0
         } else {
             base
         }
@@ -844,7 +846,11 @@ pub fn grow(
 
     // tronco: da base ao topo (o arbusto não tem tronco, só galhinhos)
     let segs = if sil.has_trunk { (3 + (age / 22.0) as usize).clamp(3, 12) } else { 0 };
-    let taper = (0.30 + 0.020 * age).clamp(0.30, 0.72);
+    // espessura acompanha a idade: jovem fino, adulto com tronco cheio
+    let age_t0 = (age / 120.0).clamp(0.0, 1.0);
+    let girth = 0.75 + 0.45 * age_t0;
+    // perfil do tronco (levementesalgado): r(z) = (D/2)·(1 − 0,85·z/H)^0,75
+    let prof = |f: f32| (1.0 - 0.85 * f).max(0.04).powf(0.75);
     let mut trunk: Vec<([f32; 3], f32)> = Vec::new();
     let mut prev = [0.0f32, 0.0, 0.0];
     let mut tdir = [0.0f32, 1.0, 0.0];
@@ -865,8 +871,8 @@ pub fn grow(
         let bend = a.tort.to_radians() * 0.35 * (0.6 + age / 120.0);
         tdir = norm(add(tdir, [yaw.cos() * bend, 0.0, yaw.sin() * bend]));
         let p = add(prev, mul(tdir, step));
-        let r0 = trunk_r * (1.0 - taper * (k - 1) as f32 / segs as f32);
-        let r1 = trunk_r * (1.0 - taper * f);
+        let r0 = trunk_r * girth * prof((k - 1) as f32 / segs as f32);
+        let r1 = trunk_r * girth * prof(f);
         // base alargada (sapopema) nos primeiros metros de árvores adultas
         let flare = if k == 1 { 1.0 + (age / 130.0).clamp(0.0, 0.45) } else { 1.0 };
         tube(&mut out.mesh, prev, p, r0 * flare, r1, 8);
