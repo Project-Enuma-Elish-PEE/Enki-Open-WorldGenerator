@@ -12,6 +12,10 @@
 //! backend. Nada é armazenado no `.bin`; os props podem ser recalculados por
 //! chunk quando o servidor precisar.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
 use super::noise::{Fbm, Noise};
 use super::util::hash01;
 use super::{Params, World};
@@ -113,6 +117,74 @@ pub static SPECIES: &[Species] = &[
 /// Nome do modelo de uma espécie.
 pub fn species_name(id: u16) -> &'static str {
     SPECIES.get(id as usize).map_or("?", |s| s.name)
+}
+
+/// Tipo de uma espécie (cor do marcador no mapa, etc.).
+pub fn species_kind(id: u16) -> Kind {
+    SPECIES.get(id as usize).map_or(Kind::Grass, |s| s.kind)
+}
+
+// ------------------------------------------------------------------ modelos
+/// Raiz dos assets de natureza (sobrescreva com ENKI_ASSETS se quiser).
+fn assets_root() -> PathBuf {
+    PathBuf::from(std::env::var("ENKI_ASSETS").unwrap_or_else(|_| "assets/nature".into()))
+}
+
+/// Nome base de um arquivo: sem extensão e sem o sufixo numérico de variante
+/// ("PineTree_Snow_2" -> "PineTree_Snow"; "Horse_White" fica "Horse_White").
+fn base_name(stem: &str) -> &str {
+    match stem.rsplit_once('_') {
+        Some((b, d)) if !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()) => b,
+        _ => stem,
+    }
+}
+
+fn ext_rank(ext: &str) -> u8 {
+    match ext {
+        "gltf" | "glb" => 3,
+        "fbx" => 2,
+        "obj" => 1,
+        _ => 0,
+    }
+}
+
+fn walk(dir: &Path, out: &mut HashMap<String, (u8, PathBuf)>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            walk(&p, out);
+            continue;
+        }
+        let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+        let Some(ext) = ext else { continue };
+        let rank = ext_rank(&ext);
+        if rank == 0 {
+            continue;
+        }
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let key = base_name(stem).to_string();
+        match out.get(&key) {
+            Some((r, _)) if *r >= rank => {}
+            _ => {
+                out.insert(key, (rank, p));
+            }
+        }
+    }
+}
+
+fn models() -> &'static HashMap<String, PathBuf> {
+    static M: OnceLock<HashMap<String, PathBuf>> = OnceLock::new();
+    M.get_or_init(|| {
+        let mut raw: HashMap<String, (u8, PathBuf)> = HashMap::new();
+        walk(&assets_root(), &mut raw);
+        raw.into_iter().map(|(k, (_, p))| (k, p)).collect()
+    })
+}
+
+/// Caminho do modelo de uma espécie (glTF > FBX > OBJ), se os assets existirem.
+pub fn model_for(name: &str) -> Option<PathBuf> {
+    models().get(name).cloned()
 }
 
 /// Distribui props pelo mundo. `stride` = células entre amostras (2 = uma

@@ -1,6 +1,7 @@
 //! Mapas 2D (biomas, relevo, água) em PPM, uma pasta por mundo.
 
 
+use crate::terrain::scatter::{self, Kind};
 use crate::terrain::{Params, World};
 use std::io::Write;
 use std::path::Path;
@@ -109,26 +110,56 @@ pub fn dump_maps(
         }
     }
     eprintln!("[stats] inclinação máx {mx:.1} m/m · células >3 m/m: {cnt}");
-    // props (vegetação/animais) da mesma seed: texto simples, uma linha por objeto
+    // props (vegetação/animais) da mesma seed: texto com o modelo de cada
+    // espécie + um mapa 2D com os marcadores, para conferir a olho
     let t0 = std::time::Instant::now();
-    let props = crate::terrain::scatter::scatter(w, p, 2);
+    let props = scatter::scatter(w, p, 2);
+    let mut ids: Vec<u16> = props.iter().map(|q| q.species).collect();
+    ids.sort_unstable();
+    ids.dedup();
     let mut txt = String::with_capacity(props.len() * 40);
+    for &id in &ids {
+        let name = scatter::species_name(id);
+        match scatter::model_for(name) {
+            Some(path) => txt.push_str(&format!("# {name} -> {}\n", path.display())),
+            None => {
+                txt.push_str(&format!("# {name} -> (modelo não encontrado)\n"));
+                eprintln!("[props] sem modelo para {name} em assets/nature");
+            }
+        }
+    }
     for q in &props {
-        let name = crate::terrain::scatter::species_name(q.species);
+        let name = scatter::species_name(q.species);
         txt.push_str(&format!("{name} {:.1} {:.1} {:.1} {:.2} {:.3}\n", q.x, q.z, q.y, q.scale, q.rot));
     }
     std::fs::write(format!("{out}/props.txt"), txt).unwrap();
+
+    let mut img = vec![0u8; n * n * 3];
+    for q in &props {
+        let col: [u8; 3] = match scatter::species_kind(q.species) {
+            Kind::Tree => [30, 140, 60],
+            Kind::Bush => [120, 160, 70],
+            Kind::Grass => [180, 200, 110],
+            Kind::Rock => [150, 150, 150],
+            Kind::Animal => [230, 130, 40],
+        };
+        let cs = w.cell_size();
+        let i = ((q.x / cs).round() as usize).min(n - 1);
+        let j = ((q.z / cs).round() as usize).min(n - 1);
+        for dj in 0..2 {
+            for di in 0..2 {
+                let k = (j + dj).min(n - 1) * n + (i + di).min(n - 1);
+                img[k * 3..k * 3 + 3].copy_from_slice(&col);
+            }
+        }
+    }
+    write_ppm(&format!("{out}/props.ppm"), n, n, &img).unwrap();
     eprintln!(
         "[props] {} objetos em {} espécies · {:.2}s",
         props.len(),
-        {
-            let mut ids: Vec<u16> = props.iter().map(|q| q.species).collect();
-            ids.sort_unstable();
-            ids.dedup();
-            ids.len()
-        },
+        ids.len(),
         t0.elapsed().as_secs_f32()
     );
-    eprintln!("[enki] mapas em {out}/{{biomas,relevo,agua}}.ppm + props.txt");
+    eprintln!("[enki] mapas em {out}/{{biomas,relevo,agua,props}}.ppm + props.txt");
 }
 

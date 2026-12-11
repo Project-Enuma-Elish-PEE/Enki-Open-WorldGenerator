@@ -50,9 +50,12 @@ Opções:
 | `--set chave=valor` | — | sobrescreve qualquer ajuste fino (repetível); `enki params` lista todos |
 
 Cada mundo grava os mapas na própria pasta, com um `info.txt` dos parâmetros:
-`out/<mundo>/{biomas,relevo,agua}.ppm` e `props.txt` (vegetação e animais
+`out/<mundo>/{biomas,relevo,agua,props}.ppm` e `props.txt` (vegetação e animais
 posicionados de forma determinística por `src/terrain/scatter.rs`, com espécies
-escolhidas por temperatura, umidade, altitude, inclinação e margem de água). A pasta leva o mesmo nome do `.bin` no
+escolhidas por temperatura, umidade, altitude, inclinação e margem de água;
+o cabeçalho do `props.txt` aponta o modelo de cada espécie em `assets/nature/`,
+e `props.ppm` desenha os marcadores por tipo: árvore verde, arbusto oliva,
+gramínea claro, pedra cinza, animal laranja). A pasta leva o mesmo nome do `.bin` no
 cache (`world_s<seed>_n<grade>_d<gotas>_r<rios>_<hash>`), então dá para casar
 mapa e mundo pelo nome; a data de cada arquivo aparece no launcher.
 Conversão: `magick out/<mundo>/relevo.ppm out/<mundo>/relevo.png`.

@@ -6,3 +6,5 @@
 *.zip
 /dist
 EnkiLauncher-*.jar
+# modelos e texturas grandes: ficam locais (extraia dos zips em assets/)
+/assets
