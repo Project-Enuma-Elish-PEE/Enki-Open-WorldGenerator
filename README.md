@@ -331,12 +331,16 @@ O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
   camadas de raio), não na ordem das pontas do esqueleto: cada célula recebe
   aglomerados, com Perlin para coerência e Collatz regulando o desvio. Cada
   aglomerado se ancora no nó mais próximo, então toda folha tem galho.
-- Os cards de folhagem (galhinho fino + folhas em planos cruzados) ficam
+- Os tufos de folhagem (galhinho curto + folhas num elipsoide achatado) ficam
   menores no interior e maiores na camada externa, que fecha a silhueta.
   Palmeira e salgueiro mantêm frondes e fios compostos.
-- O raio dos galhos cai quase linearmente com a profundidade e acompanha a
-  idade: árvores velhas afinam menos depois do tronco, então o esqueleto
-  aparece sob a folhagem.
+- O esqueleto nasce de vários pontos da parte alta do tronco (não tudo de um
+  nó só), é preso dentro da casca (nada de galho saindo da copa) e as pontas
+  que terminam longe de qualquer tufo são podadas - nenhum "arame" atravessa
+  a copa. Galhos de ordem baixa saem grossos e o raio acompanha a idade.
+- `tools/render_tree.py` rasteriza o OBJ gerado (madeira/folha, 4 ângulos) para
+  conferir silhueta sem abrir o launcher: `python3 tools/render_tree.py
+  Olmo.obj saida.png` (requer numpy e Pillow).
 - O OBJ do preview separa `usemtl wood` (tronco/galhos) de `usemtl leaf`
   (copa), para o launcher desenhar madeira e folhagem em paletas diferentes.
 - No render, árvores usam 4 variantes procedurais por espécie (idade por
