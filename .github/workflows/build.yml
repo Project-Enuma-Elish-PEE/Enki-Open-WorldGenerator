@@ -120,6 +120,11 @@ jobs:
           java-version: '17'
       # SDK (licenças e plataformas que o AGP pode pedir) + NDK do cargo-ndk
       - uses: android-actions/setup-android@v3
+        with:
+          # o padrão do v3 é "tools platform-tools", mas o pacote `tools` não
+          # é mais servido pelo Google (substituído pelo cmdline-tools que a
+          # própria action instala) - pedir só o platform-tools evita o erro
+          packages: platform-tools
       - uses: nttld/setup-ndk@v1
         id: setup-ndk
         with:
