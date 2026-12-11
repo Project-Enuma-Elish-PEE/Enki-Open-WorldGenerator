@@ -200,8 +200,8 @@ pub struct Renderer {
     view_dist: f32,
     // ---- props instanciados ----
     prop_pipe: wgpu::RenderPipeline,
-    prop_models: HashMap<u16, PropModel>,
-    prop_draw: Vec<(u16, wgpu::Buffer, u32)>,
+    prop_models: HashMap<u32, PropModel>,
+    prop_draw: Vec<(u32, wgpu::Buffer, u32)>,
     // ---- céu ----
     sky_bind: wgpu::BindGroup,
     /// 1 = skybox carregado; 0 = usa o gradiente procedural
@@ -717,15 +717,37 @@ impl Renderer {
         if list.is_empty() {
             return;
         }
-        // agrupa por espécie (ordem determinística: por id)
-        let mut groups: Map<u16, Vec<[f32; 8]>> = Map::new();
+        // agrupa por (espécie, variante) - árvores têm formas diferentes
+        let mut groups: Map<u32, Vec<[f32; 8]>> = Map::new();
         for q in list {
-            let mdl = match self.prop_models.get(&q.species) {
+            let kind = crate::terrain::scatter::species_kind(q.species);
+            let variant = if kind == crate::terrain::scatter::Kind::Tree {
+                ((q.rot * 7919.0) as u32) & 3
+            } else {
+                0
+            };
+            let key = q.species as u32 | (variant << 16);
+            let mdl = match self.prop_models.get(&key) {
                 Some(m) => m,
                 None => {
                     let name = crate::terrain::scatter::species_name(q.species);
-                    let Some(path) = crate::terrain::scatter::model_obj(name) else { continue };
-                    let Ok(m) = crate::obj::load(&path) else { continue };
+                    let m = if kind == crate::terrain::scatter::Kind::Tree {
+                        // árvore modular calculada: idade pela variante
+                        let a = crate::tree::archetype_for(name);
+                        let sp = &crate::terrain::scatter::SPECIES[q.species as usize];
+                        let temp01 = (sp.t.0 + sp.t.1) * 0.5;
+                        let humid = (sp.h.0 + sp.h.1) * 0.5;
+                        let stage = crate::tree::mu(a.level);
+                        let age = 25.0 + variant as f32 * 30.0;
+                        let g = crate::tree::grow(a, temp01, humid, stage, 0.8, age, key ^ 0x51ed_270b);
+                        g.mesh
+                    } else {
+                        let Some(path) = crate::terrain::scatter::model_obj(name) else { continue };
+                        match crate::obj::load(&path) {
+                            Ok(m) => m,
+                            Err(_) => continue,
+                        }
+                    };
                     if m.idx.is_empty() {
                         continue;
                     }
@@ -737,10 +759,10 @@ impl Renderer {
                     let vb = self.make_buf("prop-model-vb", bytemuck::cast_slice(&data), wgpu::BufferUsages::VERTEX);
                     let ib = self.make_buf("prop-model-ib", bytemuck::cast_slice(&m.idx), wgpu::BufferUsages::INDEX);
                     self.prop_models.insert(
-                        q.species,
+                        key,
                         PropModel { vb, ib, icount: m.idx.len() as u32, height: m.height() },
                     );
-                    self.prop_models.get(&q.species).unwrap()
+                    self.prop_models.get(&key).unwrap()
                 }
             };
             let s = q.height / mdl.height.max(1e-4);
@@ -755,10 +777,10 @@ impl Renderer {
                 crate::terrain::scatter::Kind::Animal => [0.62, 0.40, 0.20],
             };
             let col = [base[0] * shade, base[1] * shade, base[2] * shade];
-            let raw = groups.entry(q.species).or_default();
+            let raw = groups.entry(key).or_default();
             raw.push([q.pos[0], q.pos[1], q.pos[2], q.rot, s, col[0], col[1], col[2]]);
         }
-        let mut ids: Vec<u16> = groups.keys().copied().collect();
+        let mut ids: Vec<u32> = groups.keys().copied().collect();
         ids.sort_unstable();
         let mut total = 0u32;
         for id in ids {
@@ -771,7 +793,7 @@ impl Renderer {
             let mut resumo: Vec<String> = self
                 .prop_draw
                 .iter()
-                .map(|(id, _, c)| format!("{}={}", crate::terrain::scatter::species_name(*id), c))
+                .map(|(id, _, c)| format!("{}={}", crate::terrain::scatter::species_name((*id & 0xffff) as u16), c))
                 .collect();
             resumo.sort();
             eprintln!("[props] {total} instâncias · {}", resumo.join(" "));

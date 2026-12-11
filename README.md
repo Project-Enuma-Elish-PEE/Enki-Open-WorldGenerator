@@ -297,3 +297,39 @@ interface.
 - [Gabicnt](https://github.com/Gabicnt) — direção artística e QA
 
 O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
+
+## Atualizações (geração de natureza, árvores e cliente)
+
+**Props (vegetação e animais)**
+- `src/terrain/scatter.rs` decide o que nasce onde: nada em mar, rio, lago ou
+  fora da forma do mundo; inclinação máxima por espécie (o ângulo de repouso);
+  distância real da água (mata ciliar, margem a <20 m).
+- Espécies declaram tolerâncias (temperatura, umidade, altitude, inclinação),
+  densidade e altura real. A escolha é uma roleta de aptidão — sem bioma
+  rígido: o bioma é consequência das variáveis.
+- Moitas por fBm com contraste (floresta fechada × clareira), Poisson disk com
+  raio variável pela aptidão e espiral de Fibonacci para vários props por
+  célula. Copas podem encostar; troncos não.
+- Floresta em camadas: dossel (árvores ≥10 m) primeiro, sub-bosque e chão
+  depois, usando a sombra das copas (sucessão em uma passada).
+- Ajustes em runtime (aba Avançado do launcher): `scatter_stride`,
+  `scatter_veg`, `scatter_animal`, `scatter_grove`, `scatter_size`.
+- `species_biomes.csv` lista tolerâncias e afinidade de cada espécie pelos 9
+  centros de Whittaker.
+
+**Árvores modulares (`src/tree.rs`)**
+- Base matemática calibrada: resposta de temperatura/água, estabelecimento,
+  diâmetro e altura por idade, copa, base do tronco, bifurcação e conservação
+  de área (da Vinci), com 21 arquétipos (bioma × estágio sucessional).
+- `grow()` transforma clima + idade em malha (tronco, galhos por filotaxia,
+  folhas): idade define diâmetro, altura, nº de níveis, galhos e folhas.
+- No render, árvores usam 4 variantes procedurais por espécie (idade por
+  variante) em vez do modelo fixo; o resto das espécies usa os OBJ.
+
+**Servidor e cliente**
+- `temenanki-server` (repo Temenanki) transmite chunks + props por TCP;
+  o cliente (`enki run --connect`) baixa a região ao redor do spawn/recentraliza
+  ao andar. O visualizador do Enki é ferramenta de teste: o cliente do jogo é
+  do Temenanki.
+- Instanciação no render: um modelo por (espécie, variante) e matrizes por
+  instância, então a densidade não custa geometria duplicada.

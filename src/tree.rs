@@ -157,6 +157,20 @@ pub static ARCHETYPES: &[Archetype] = &[
     ar("bo_cli", "Boreal / montanha", "Clímax", "Abeto", [-12.0, 12.0, 26.0], [0.26, 0.52, 0.88, 0.35], 0.14, 0.90, 36.0, 0.020, 1.55, 1.55, 0.84, 3.6, 0.52, [0.14, 0.26], 0.92, 1.95, 2.0, "verticilo"),
 ];
 
+/// Arquétipo correspondente a um modelo de espécie do Enki (por semelhança).
+pub fn archetype_for(name: &str) -> &'static Archetype {
+    let id = match name {
+        n if n.contains("Pine") => "bo_sec",
+        n if n.contains("Snow") => "bo_pio",
+        "BirchTree" | "BirchTree_Autumn" => "tm_pio",
+        "CommonTree" => "tm_sec",
+        "PalmTree" => "rb_cli",
+        "Willow" => "rb_pio",
+        _ => "tm_sec",
+    };
+    ARCHETYPES.iter().find(|a| a.id == id).unwrap_or(&ARCHETYPES[16])
+}
+
 /// Converte a temperatura normalizada do mundo (0..1) para °C aproximados
 /// (faixa de calibração dos arquétipos: -12..44 °C).
 pub fn temp_c(temp01: f32) -> f32 {
