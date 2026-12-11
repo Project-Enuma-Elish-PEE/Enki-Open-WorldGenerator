@@ -435,7 +435,7 @@ pub(crate) fn carve_rivers(
         // v = R^(2/3) S^(1/2)/n,  Q = v W d  ->  d = (Q n / (W S^1/2))^(3/5)
         let depth = ((q * MANNING_N / (width * s.sqrt())).powf(0.6) * DEPTH_SCALE)
             .max(1.0)
-            .min(30.0);
+            .min(42.0);
         // L = c A^h (Hack): controla o comprimento/meandro do canal
         let l_km = HACK_C * a_km2.powf(HACK_H);
         let sigma = (width / cell * 0.5).max(1.3);
@@ -555,7 +555,7 @@ pub(crate) fn find_lakes(
         let lucky = alpine || hash01(k0 as u32 ^ 0xa5a5_1f1f) < LAKE_PLAIN_KEEP;
         let area = comp.len() as f32 * cell * cell; // m²: o critério não depende da grade
         let max_area = if alpine { LAKE_MAX_ALPINE_M2 } else { LAKE_MAX_PLAIN_M2 };
-        let keep = area >= LAKE_MIN_M2 && area <= max_area && (level - bed) <= 35.0 && lucky;
+        let keep = area >= LAKE_MIN_M2 && area <= max_area && (level - bed) <= LAKE_MAX_DEPTH && lucky;
         for &c in comp.iter() {
             if keep {
                 lake[c] = level;

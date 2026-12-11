@@ -65,7 +65,7 @@ pub(crate) const DINF_P: f32 = 1.4;
 /// Manning: v = R^(2/3) S^(1/2) / n
 pub(crate) const MANNING_N: f32 = 0.035;
 /// fator de escala vertical (exagero de relevo) para a profundidade de Manning
-pub(crate) const DEPTH_SCALE: f32 = 42.0;
+pub(crate) const DEPTH_SCALE: f32 = 56.0;
 /// largura W = W_COEFF · Q^0.5 (Q em m³/s)
 pub(crate) const W_COEFF: f32 = 52.0;
 /// chuva efetiva [mm/ano] usada no acúmulo
@@ -103,10 +103,12 @@ pub(crate) const RIM_MIN: f32 = 14.0;
 pub(crate) const OUTSIDE_H: f32 = 6.0;
 pub(crate) const PLAIN_H: f32 = 150.0;
 pub(crate) const LAKE_ALPINE_H: f32 = 120.0;
-pub(crate) const LAKE_PLAIN_KEEP: f32 = 0.30;
+pub(crate) const LAKE_PLAIN_KEEP: f32 = 0.50;
 /// menor comprimento de onda de relevo = DETAIL_CELLS células (Nyquist)
 pub(crate) const DETAIL_CELLS: f32 = 3.0;
 /// critérios de lago em m² (independem da resolução da grade)
 pub(crate) const LAKE_MIN_M2: f32 = 18_000.0;
-pub(crate) const LAKE_MAX_ALPINE_M2: f32 = 1_450_000.0;
-pub(crate) const LAKE_MAX_PLAIN_M2: f32 = 900_000.0;
+/// profundidade máxima (m) para uma bacia virar lago em vez de planície
+pub(crate) const LAKE_MAX_DEPTH: f32 = 70.0;
+pub(crate) const LAKE_MAX_ALPINE_M2: f32 = 3_500_000.0;
+pub(crate) const LAKE_MAX_PLAIN_M2: f32 = 2_200_000.0;

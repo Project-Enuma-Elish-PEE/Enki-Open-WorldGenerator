@@ -91,6 +91,39 @@ pub(crate) fn biome_color(w: &World, i: usize, j: usize, temp_local: f32, humid_
     let snow = clamp01(smoothstep(snowline - 40.0, snowline + 140.0, h)) * clamp01(1.0 - slope * 0.8);
     // praia: baixa altitude + plano
     let beach = smoothstep(4.0, 0.4, h - w.sea) * (1.0 - smoothstep(0.16, 0.40, slope));
+    // areia de margem: perto da água (lago ou rio), logo acima da lâmina e
+    // plana. O anel de vizinhos molhados pesa mais quando a água abraça a
+    // célula (curva interna/enseada), onde a deposição é maior.
+    let mut ring = 0u32;
+    let mut wsurf = f32::MIN;
+    if water <= h + 0.05 {
+        let lim = w.n as i32;
+        for dj in -1..=1 {
+            for di in -1..=1 {
+                if di == 0 && dj == 0 {
+                    continue;
+                }
+                let (ii, jj) = (i as i32 + di, j as i32 + dj);
+                if ii < 0 || jj < 0 || ii >= lim || jj >= lim {
+                    continue;
+                }
+                let kk = jj as usize * w.n + ii as usize;
+                if w.water[kk] > w.height[kk] + 0.05 {
+                    ring += 1;
+                    wsurf = wsurf.max(w.water[kk]);
+                }
+            }
+        }
+    }
+    let shore = if ring == 0 {
+        0.0
+    } else {
+        let dh = h - wsurf;
+        let near = smoothstep(25.0, 1.0, dh) * smoothstep(-0.2, 0.4, dh);
+        let curve = smoothstep(2.5, 5.0, ring as f32);
+        let flat = smoothstep(6.0, 2.0, slope);
+        near * flat * (0.4 + 0.6 * curve)
+    };
     // deserto
     let desert = clamp01(smoothstep(0.58, 0.72, temp_sea) * (1.0 - smoothstep(0.26, 0.40, humid)))
         * smoothstep(220.0, 120.0, h);
@@ -106,6 +139,8 @@ pub(crate) fn biome_color(w: &World, i: usize, j: usize, temp_local: f32, humid_
     c = mixf(c, rgb([222, 198, 146]), desert);
     // praia por cima de tudo (menos neve)
     c = mixf(c, rgb([212, 196, 152]), beach * (1.0 - snow));
+    // areia de margem (lago/rio), com mais peso nas curvas internas
+    c = mixf(c, rgb([214, 198, 158]), smoothstep(0.10, 0.40, shore) * (1.0 - snow));
     // neve por último
     c = mixf(c, rgb([238, 244, 252]), snow * 0.95);
     // fora do disco: terra batida escura, para o contorno do disco ficar nítido
