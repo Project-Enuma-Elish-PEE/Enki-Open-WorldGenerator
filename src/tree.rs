@@ -910,7 +910,8 @@ pub fn grow(
             let radial = (1.0 - up * up).max(0.0).sqrt();
             let dir = norm([ang.cos() * radial, up, ang.sin() * radial]);
             let to = add([0.0, 0.0, 0.0], mul(dir, h * rng.range(0.35, 0.7)));
-            let r0 = (rc * rng.range(0.06, 0.18)).max(0.01);
+            // caule fino de arbusto (nada de viga de 10 cm)
+            let r0 = (h * rng.range(0.012, 0.025)).max(0.006);
             tube(&mut out.mesh, [0.0, 0.0, 0.0], to, r0, r0 * 0.5, 4);
             tips.push((to, r0 * 0.5, dir));
         }
@@ -954,7 +955,7 @@ pub fn grow(
         }
         let n_attr = ((16.0 + h * 4.0) as usize).clamp(16, 180);
         let root_r = if trunk.is_empty() {
-            (d * 0.5).max(0.02)
+            (d * 0.5).min(h * 0.02).max(0.012)
         } else {
             (trunk_r * 0.60).max(trunk.last().unwrap().1)
         };
@@ -1052,11 +1053,27 @@ pub fn grow(
                 }
             }
         }
+        // um segmento no meio do vazio (longe de qualquer tufo) não é desenhado
+        let cull = (card0 * 1.1).max(0.45);
+        let near_tuft = |p: [f32; 3]| {
+            cells.iter().any(|&(_, q, _, _)| {
+                let dx = p[0] - q[0];
+                let dy = p[1] - q[1];
+                let dz = p[2] - q[2];
+                dx * dx + dy * dy + dz * dz < cull * cull
+            })
+        };
+        let mut drawn = vec![false; sk_edges.len()];
         for (i, (from, to, r)) in segs.iter().copied().enumerate() {
             let (_, b) = sk_edges[i];
             if !keep[b] {
                 continue;
             }
+            let mid = mul(add(from, to), 0.5);
+            if !near_tuft(mid) {
+                continue;
+            }
+            drawn[i] = true;
             tube(&mut out.mesh, from, to, r, r * 0.7, 4);
             out.branches += 1;
         }
@@ -1070,8 +1087,7 @@ pub fn grow(
         // folhinhas ao longo dos galhos que ficaram, em roda
         let mut branch_i = 0u32;
         for (i, (from, to, r)) in segs.iter().copied().enumerate() {
-            let (_, b) = sk_edges[i];
-            if !keep[b] {
+            if !drawn[i] {
                 continue;
             }
             branch_i += 1;
