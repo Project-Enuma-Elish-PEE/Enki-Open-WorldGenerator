@@ -5,7 +5,7 @@ launcher em Java para testar o Enki. Nasceu como o `worldgen` do Temenanki e hoj
 é um projeto próprio.
 Sem assets: heightmap, água e cores saem só de matemática (hash/Perlin).
 
-Versão estável: **1.0.0** ([versionamento semântico](https://semver.org/lang/pt-BR/)).
+Versão estável: **1.1.1** ([versionamento semântico](https://semver.org/lang/pt-BR/)).
 
 Mundo padrão: **disco de terra de ~28,96 km de lado**, 1500² células de geração
 (~19 m/célula). A malha 3D é feita em **chunks com LOD**, só dos trechos que a
@@ -297,6 +297,19 @@ interface.
 - [Gabicnt](https://github.com/Gabicnt) — direção artística e QA
 
 O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
+
+## v1.1.1 - gerador de plantas no mundo
+
+- Árvores **e arbustos** do mundo saem do gerador modular (`src/tree.rs`), não
+  de OBJ: 4 variantes por árvore e 2 por arbusto, idade pela variante, um
+  `PropModel` por variante e cada prop do mundo é só uma instância.
+- Copa definida por volume (casca por espécie) e esqueleto por atração; a
+  folhagem é distribuída em células espaciais, com tufos em casca.
+- Tronco com perfil alométrico e fator de idade; copa acompanha a altura.
+- Pinheiro com cone de base larga afunilando até o topo; arbusto cresce para
+  os lados; salgueiro com tufos ao longo dos fios.
+- Preview `enki plant` e a aba Natureza do launcher usam o mesmo gerador.
+- `tools/render_tree.py` rasteriza o OBJ em 4 ângulos para revisão visual.
 
 ## Atualizações (geração de natureza, árvores e cliente)
 

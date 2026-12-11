@@ -1308,6 +1308,38 @@ mod tests {
     }
 
     #[test]
+    fn especies_do_mundo_geram_malha() {
+        use crate::terrain::scatter::{Kind, SPECIES};
+        for sp in SPECIES {
+            let modular = match sp.kind {
+                Kind::Tree => true,
+                Kind::Bush => sp.name != "Cactus",
+                _ => false,
+            };
+            if !modular {
+                continue;
+            }
+            let a = archetype_for(sp.name);
+            let temp01 = (sp.t.0 + sp.t.1) * 0.5;
+            let humid = (sp.h.0 + sp.h.1) * 0.5;
+            let stage = mu(a.level);
+            for variant in 0..if sp.kind == Kind::Tree { 4 } else { 2 } {
+                let age = if sp.kind == Kind::Tree {
+                    25.0 + variant as f32 * 30.0
+                } else {
+                    10.0 + variant as f32 * 6.0
+                };
+                let g = grow(a, sp.name, temp01, humid, stage, 0.8, age, 7 + variant);
+                assert!(
+                    !g.mesh.idx.is_empty(),
+                    "{} (variante {variant}) não gerou malha",
+                    sp.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn arquétipos_cobrem_clima() {
         assert_eq!(ARCHETYPES.len(), 21);
         // clima tropical: os tropicais pesam mais que os boreais

@@ -721,8 +721,17 @@ impl Renderer {
         let mut groups: Map<u32, Vec<[f32; 8]>> = Map::new();
         for q in list {
             let kind = crate::terrain::scatter::species_kind(q.species);
+            let name = crate::terrain::scatter::species_name(q.species);
+            // árvores e arbustos saem do gerador modular (o cancro fica no OBJ)
+            let modular = match kind {
+                crate::terrain::scatter::Kind::Tree => true,
+                crate::terrain::scatter::Kind::Bush => name != "Cactus",
+                _ => false,
+            };
             let variant = if kind == crate::terrain::scatter::Kind::Tree {
                 ((q.rot * 7919.0) as u32) & 3
+            } else if modular {
+                ((q.rot * 7919.0) as u32) & 1
             } else {
                 0
             };
@@ -730,15 +739,18 @@ impl Renderer {
             let mdl = match self.prop_models.get(&key) {
                 Some(m) => m,
                 None => {
-                    let name = crate::terrain::scatter::species_name(q.species);
-                    let m = if kind == crate::terrain::scatter::Kind::Tree {
-                        // árvore modular calculada: idade pela variante
+                    let m = if modular {
+                        // planta modular calculada: idade pela variante
                         let a = crate::tree::archetype_for(name);
                         let sp = &crate::terrain::scatter::SPECIES[q.species as usize];
                         let temp01 = (sp.t.0 + sp.t.1) * 0.5;
                         let humid = (sp.h.0 + sp.h.1) * 0.5;
                         let stage = crate::tree::mu(a.level);
-                        let age = 25.0 + variant as f32 * 30.0;
+                        let age = if kind == crate::terrain::scatter::Kind::Tree {
+                            25.0 + variant as f32 * 30.0
+                        } else {
+                            10.0 + variant as f32 * 6.0
+                        };
                         let g = crate::tree::grow(a, name, temp01, humid, stage, 0.8, age, key ^ 0x51ed_270b);
                         g.mesh
                     } else {
