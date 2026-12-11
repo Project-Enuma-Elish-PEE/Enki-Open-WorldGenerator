@@ -894,12 +894,16 @@ pub fn grow(
             trunk.last().unwrap().1.max(0.03)
         };
         let (segs, tips_out) = colonize(&roots, h, hull0, &hull, n_attr, root_r, &mut rng);
-        let mut branch_i = 0u32;
-        for (from, to, r) in segs {
+        for (from, to, r) in segs.iter().copied() {
             tube(&mut out.mesh, from, to, r, r * 0.7, 3);
             out.branches += 1;
+        }
+        // marca a madeira ANTES das folhas (senão elas herdam o material marrom)
+        out.wood = out.mesh.idx.len();
+        // folhinhas em toda a extensão dos galhos, em roda
+        let mut branch_i = 0u32;
+        for (from, to, r) in segs.iter().copied() {
             branch_i += 1;
-            // folhinhas em toda a extensão do galho, em roda (não num plano só)
             let span = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
             let sl = (span[0] * span[0] + span[1] * span[1] + span[2] * span[2])
                 .sqrt()
@@ -918,11 +922,12 @@ pub fn grow(
                 leaflet(&mut out.mesh, p, add(p, mul(side, ll)), ll * 0.28);
             }
         }
-        out.wood = out.mesh.idx.len();
         let leaf_size = (rc * 0.16).clamp(0.12, 1.1);
         // teto de cards: a copa não precisa de uma folha por ponta minúscula
         let max_cards = ((60.0 + h * 4.0) as usize).clamp(40, 220);
-        for t in tips_out.into_iter().take(max_cards) {
+        // distribui as pontas: passo uniforme em vez de pegar só as primeiras
+        let stride = (tips_out.len() / max_cards.max(1)).max(1);
+        for t in tips_out.iter().copied().step_by(stride) {
             // várias camadas cruzadas por ponta: volume em vez de face única
             for j in 0..4 {
                 let axis = [
