@@ -144,10 +144,21 @@ jobs:
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: gradle assembleDebug --no-daemon
 
+      # a release fica legível: enki-1.2.1-debug.apk em vez de app-debug.apk
+      - name: Renomeia o APK com a versão do crate
+        working-directory: android
+        shell: bash
+        run: |
+          set -e
+          VER=$(sed -n 's/^version = "\(.*\)"/\1/p' ../Cargo.toml)
+          test -n "$VER"
+          cp app/build/outputs/apk/debug/app-debug.apk "enki-$VER-debug.apk"
+          ls -l "enki-$VER-debug.apk"
+
       - uses: actions/upload-artifact@v4
         with:
           name: enki-android
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: android/enki-*-debug.apk
           if-no-files-found: error
 
   release:
@@ -161,8 +172,29 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+
+      # o download-artifact põe cada artefato num subdiretório; o softprops
+      # só avisa (não falha) quando um padrão não casa nada, então confere
+      # aqui o que realmente veio dos jobs
+      - name: Confere os artefatos baixados
+        shell: bash
+        run: |
+          set -e
+          find artifacts -type f -printf '%p %s bytes\n' | sort
+          for ext in jar apk; do
+            n=$(find artifacts -type f -name "*.$ext" | wc -l)
+            echo "$ext: $n arquivo(s)"
+            if [ "$n" -eq 0 ]; then
+              echo "::error::nenhum .$ext baixado dos jobs (veja os artefatos do run)"
+              exit 1
+            fi
+          done
+
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             artifacts/**/*.jar
             artifacts/**/*.apk
+          # sem isso, um glob que não casa nada é só um warning e a release
+          # sai incompleta silenciosamente
+          fail_on_unmatched_files: true

@@ -283,7 +283,14 @@ gradle wrapper            # só na primeira vez (gera o ./gradlew)
 O `cargo ndk` compila **só a lib** (`--lib`): no Android não existe `main()`, e
 o binário do desktop não é construído para o alvo. O workflow `build.yml` tem
 o job `android`: em qualquer push ele gera o APK como artefato do Actions, e
-em tags `v*` o APK vai junto dos jars na release.
+em tags `v*` o APK vai junto dos jars na release, renomeado para
+`enki-<versão>-debug.apk` (a versão sai do `Cargo.toml`).
+
+Detalhe do GitHub Actions: em push de tag o workflow executado é o **do commit
+da tag**, não o da `main`. Uma tag criada antes do job `android` existir nunca
+gera APK, mesmo com a `main` já corrigida. O job `release` baixa os artefatos,
+lista o que veio, falha se não houver `.jar` **e** `.apk` e usa
+`fail_on_unmatched_files`, para uma release incompleta não passar em silêncio.
 
 Estado atual do scaffold: janela/surface, ciclo de vida da Activity e o render
 do mundo já entram pelo mesmo `App`; entrada por toque, conexão com o servidor
