@@ -151,23 +151,43 @@ pub fn fetch_chunk(s: &mut TcpStream, cx: i32, cz: i32, step: u16) -> std::io::R
     })
 }
 
-/// Baixa uma região quadrada de chunks (passo 1) ao redor do spawn e monta um
-/// mundo local. `radius` = chunks para cada lado (1 = 3x3).
-pub fn fetch_region(addr: &str, radius: i32) -> std::io::Result<World> {
+/// Metadados da região baixada.
+#[derive(Clone, Copy, Debug)]
+pub struct RegionInfo {
+    /// células por chunk (passo 1)
+    pub span: usize,
+    /// chunk no centro da região
+    pub center: (i32, i32),
+    /// metros por célula
+    pub cell: f32,
+}
+
+/// Baixa a região ao redor do spawn do mundo.
+pub fn fetch_region(addr: &str, radius: i32) -> std::io::Result<(World, RegionInfo)> {
+    let (_s, info) = connect(addr)?;
+    let cell = info.world / (info.n as f32 - 1.0);
+    let span = info.chunk;
+    let ccx = (info.spawn.0 / (span as f32 * cell)).round() as i32;
+    let ccz = (info.spawn.1 / (span as f32 * cell)).round() as i32;
+    fetch_region_around(addr, ccx, ccz, radius)
+}
+
+/// Baixa a região quadrada de chunks (passo 1) ao redor de (cx, cz), limitada
+/// ao mundo, e monta um mundo local. `radius` = chunks para cada lado.
+pub fn fetch_region_around(
+    addr: &str,
+    cx: i32,
+    cz: i32,
+    radius: i32,
+) -> std::io::Result<(World, RegionInfo)> {
     let (mut s, info) = connect(addr)?;
     let cell = info.world / (info.n as f32 - 1.0);
     let span = info.chunk; // células por chunk no passo 1
-    let ccx = (info.spawn.0 / (span as f32 * cell)).round() as i32;
-    let ccz = (info.spawn.1 / (span as f32 * cell)).round() as i32;
     let max_c = ((info.n - 1) as f32 / span as f32).ceil() as i32;
     // não pedir chunk fora do mundo: encolhe o raio até caber (região quadrada)
-    let radius = radius
-        .max(0)
-        .min(ccx)
-        .min(ccz)
-        .min(max_c - 1 - ccx)
-        .min(max_c - 1 - ccz)
-        .max(0);
+    let radius = radius.max(0).min((max_c - 1) / 2);
+    let cx = cx.clamp(radius, max_c - 1 - radius);
+    let cz = cz.clamp(radius, max_c - 1 - radius);
 
     let span_i = span as i32;
     let side = ((2 * radius + 1) * span_i) as usize + 1;
@@ -186,17 +206,14 @@ pub fn fetch_region(addr: &str, radius: i32) -> std::io::Result<World> {
     };
 
     eprintln!(
-        "[client] mundo {}² · chunk {} · buscando {} chunks ao redor do spawn ({:.0}, {:.0}) · raio {}",
+        "[client] mundo {}² · chunk {} · buscando {} chunks ao redor de ({cx}, {cz}) · raio {radius}",
         info.n,
         span,
-        (2 * radius + 1) * (2 * radius + 1),
-        info.spawn.0,
-        info.spawn.1,
-        radius
+        (2 * radius + 1) * (2 * radius + 1)
     );
     for dz in -radius..=radius {
         for dx in -radius..=radius {
-            let c = fetch_chunk(&mut s, ccx + dx, ccz + dz, 1)?;
+            let c = fetch_chunk(&mut s, cx + dx, cz + dz, 1)?;
             let g = c.g;
             for b in 0..g {
                 for a in 0..g {
@@ -217,5 +234,5 @@ pub fn fetch_region(addr: &str, radius: i32) -> std::io::Result<World> {
         }
     }
     let _ = s.write_all(&[CMD_QUIT]);
-    Ok(w)
+    Ok((w, RegionInfo { span, center: (cx, cz), cell }))
 }

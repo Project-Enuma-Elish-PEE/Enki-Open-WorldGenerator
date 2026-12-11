@@ -150,11 +150,35 @@ fn parse3(s: &str) -> [f32; 3] {
 
 /// carrega o mundo do cache em disco; se não houver (ou o gerador/parâmetros
 /// mudaram), gera e salva
-fn load_or_generate(o: &Opts) -> terrain::World {
+/// Região em streaming vinda do servidor (para recentralizar ao andar).
+#[derive(Clone)]
+struct StreamInfo {
+    addr: String,
+    radius: i32,
+    span: usize,
+    center: (i32, i32),
+}
+
+struct Loaded {
+    world: terrain::World,
+    stream: Option<StreamInfo>,
+}
+
+fn load_or_generate(o: &Opts) -> Loaded {
     // cliente do Temenanki server: baixa os chunks ao redor do spawn
     if let Some(addr) = &o.connect {
         match client::fetch_region(addr, o.radius) {
-            Ok(w) => return w,
+            Ok((w, info)) => {
+                return Loaded {
+                    world: w,
+                    stream: Some(StreamInfo {
+                        addr: addr.clone(),
+                        radius: o.radius,
+                        span: info.span,
+                        center: info.center,
+                    }),
+                }
+            }
             Err(e) => {
                 eprintln!("[client] não consegui falar com {addr}: {e}");
                 std::process::exit(1);
@@ -174,7 +198,7 @@ fn load_or_generate(o: &Opts) -> terrain::World {
                     w.world / 1000.0,
                     t.elapsed().as_secs_f32()
                 );
-                return w;
+                return Loaded { world: w, stream: None };
             }
             Err(e) => {
                 eprintln!("[cache] não consegui carregar {path}: {e}");
@@ -191,7 +215,7 @@ fn load_or_generate(o: &Opts) -> terrain::World {
                     persist::path_for(&o.cache, &o.p),
                     t.elapsed().as_secs_f32()
                 );
-                return w;
+                return Loaded { world: w, stream: None };
             }
             Ok(None) => eprintln!("[cache] nenhum cache válido para estes parâmetros, gerando"),
             Err(e) => eprintln!("[cache] erro ao ler ({e}), gerando"),
@@ -207,7 +231,7 @@ fn load_or_generate(o: &Opts) -> terrain::World {
             Err(e) => eprintln!("[cache] não consegui salvar: {e}"),
         }
     }
-    world
+    Loaded { world, stream: None }
 }
 
 fn main() {
@@ -220,13 +244,14 @@ fn main() {
         eprintln!("[enki] configuração inválida: {e}");
         std::process::exit(2);
     }
-    let world = Arc::new(load_or_generate(&o));
+    let loaded = load_or_generate(&o);
+    let world = Arc::new(loaded.world);
 
     match o.cmd.as_str() {
         "gen" => {} // só gera/atualiza o cache
         "map" => maps::dump_maps(&world, &o.p, &o.out, &o.cache, o.world_file.as_deref()),
         "shot" => shot(world, &o),
-        "run" => run(world, &o),
+        "run" => run(world, &o, loaded.stream),
         other => eprintln!("comandos: gen | map | shot | run | params  (recebi {other})"),
     }
 }
@@ -396,9 +421,12 @@ struct App {
     fly_view: f32,
     /// tamanho inicial da janela (--w / --h)
     win: (u32, u32),
+    // ---- streaming do servidor ----
+    stream: Option<StreamInfo>,
+    pending: Option<std::sync::mpsc::Receiver<(terrain::World, client::RegionInfo)>>,
 }
 
-fn run(world: Arc<terrain::World>, o: &Opts) {
+fn run(world: Arc<terrain::World>, o: &Opts, stream: Option<StreamInfo>) {
     let world_size = world.world;
     let mut cam = overview_cam(world_size, max_height(&world));
 
@@ -435,11 +463,54 @@ fn run(world: Arc<terrain::World>, o: &Opts) {
         walk_view,
         fly_view,
         win: (o.width, o.height),
+        stream,
+        pending: None,
     };
     ev.run_app(&mut app).expect("run");
 }
 
 impl App {
+    /// Streaming: pede uma região nova quando o jogador se afasta do centro e
+    /// troca o mundo quando ela chega (o mundo inteiro nunca vem de uma vez).
+    fn stream_update(&mut self) {
+        let Some(st) = self.stream.clone() else { return };
+        if let Some(rx) = &self.pending {
+            match rx.try_recv() {
+                Ok((w, info)) => {
+                    let span_cell = info.span as f32 * info.cell;
+                    // o mundo local mudou de origem: mantém o jogador no mesmo lugar
+                    self.cam.eye[0] += (st.center.0 - info.center.0) as f32 * span_cell;
+                    self.cam.eye[2] += (st.center.1 - info.center.1) as f32 * span_cell;
+                    self.world = Arc::new(w);
+                    self.stream = Some(StreamInfo { center: info.center, span: info.span, ..st });
+                    let view = self.current_view();
+                    if let Some(g) = self.gpu.as_mut() {
+                        // descarta a malha antiga; o render reconstrói sob demanda
+                        g.set_world(self.world.clone(), self.mesh, view);
+                    }
+                    self.pending = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.pending = None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+            return;
+        }
+        let span_cell = st.span as f32 * self.world.cell_size();
+        let lx = (self.cam.eye[0] / span_cell).floor() as i32;
+        let lz = (self.cam.eye[2] / span_cell).floor() as i32;
+        let abs = (st.center.0 - st.radius + lx, st.center.1 - st.radius + lz);
+        if (abs.0 - st.center.0).abs().max((abs.1 - st.center.1).abs()) > (st.radius / 2).max(1) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (addr, radius) = (st.addr.clone(), st.radius);
+            std::thread::spawn(move || {
+                if let Ok(v) = client::fetch_region_around(&addr, abs.0, abs.1, radius) {
+                    let _ = tx.send(v);
+                }
+            });
+            self.pending = Some(rx);
+        }
+    }
+
     fn current_view(&self) -> f32 {
         if self.walking { self.walk_view } else { self.fly_view }
     }
@@ -679,6 +750,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                self.stream_update();
                 let now = Instant::now();
                 let dt = (now - self.last).as_secs_f32().min(0.1);
                 self.last = now;
