@@ -545,6 +545,7 @@ fn spawn_foliage(
     to: [f32; 3],
     rc: f32,
     h: f32,
+    r_f: f32,
     level: u32,
     rng: &mut Rng,
 ) {
@@ -556,25 +557,28 @@ fn spawn_foliage(
     let dir = mul(span, 1.0 / seg_len);
     match sil.style {
         LeafStyle::Simple => {
-            // sub-clusters volumétricos ao longo do galho - nunca um disco plano
+            // ancoragem adimensional no segmento: Q(u) = (1-u)P0 + uP1 + ε·r_f·n̂,
+            // u em [u_min, 1] e |ε| < 0,5 - invariante de escala (arbusto a árvore)
             let (bunch, pitch) = cluster_style(name);
             let n_sub = rng.range(bunch[0] as f32, bunch[1] as f32).round().max(2.0) as u32;
-            let base_r = if sil.has_trunk {
-                (rc * 0.14).clamp(0.18, 0.72)
+            let side = norm(cross(dir, [0.0, 1.0, 0.0]));
+            let side = if side[0].abs() + side[1].abs() + side[2].abs() < 1e-3 {
+                [1.0, 0.0, 0.0]
             } else {
-                (h * 0.18).clamp(0.08, 0.22)
+                side
             };
+            let up2 = cross(dir, side);
+            let u_min = 0.35f32;
             for i in 0..n_sub {
-                let t = 0.25 + 0.75 * (i as f32 / (n_sub - 1).max(1) as f32);
-                let anchor = add(from, mul(span, t));
-                let jitter = [
-                    rng.range(-1.0, 1.0),
-                    rng.range(-0.6, 0.8),
-                    rng.range(-1.0, 1.0),
-                ];
-                // deslocamento curto: a madeira continua dentro do cluster
-                let c = add(anchor, mul(jitter, base_r * 0.45));
-                let r = base_r * rng.range(0.75, 1.15);
+                let u = u_min + (1.0 - u_min) * (i as f32 / (n_sub - 1).max(1) as f32);
+                let anchor = add(from, mul(span, u));
+                // desvio lateral |ε| < 0,5 do raio: a madeira fica dentro do volume
+                let e_ang = rng.range(0.0, std::f32::consts::TAU);
+                let e_mag = rng.range(0.0, 0.45);
+                let nhat = add(mul(side, e_ang.cos()), mul(up2, e_ang.sin()));
+                let c = add(anchor, mul(nhat, r_f * e_mag));
+                // borda recortada: tamanhos variados quebram a silhueta convexa
+                let r = r_f * rng.range(0.70, 1.30);
                 let axis = norm(add(dir, [0.0, pitch, 0.0]));
                 blob(&mut out.mesh, c, r, axis, rng);
                 out.leaves += 1;
@@ -819,22 +823,62 @@ pub fn grow(
         }
         tips = next;
     }
-    // folhagem: sub-clusters volumétricos nos segmentos de k>=1 (não só no
-    // último nível) - é isso que fecha os buracos entre os andares. A escolha
-    // é probabilística (sem buracos regulares) com alvo de ~60 clusters.
+    // ---- fechamento óptico da copa: o nº de volumes vem da cobertura
+    // desejada (Beer-Lambert sobre a silhueta), não de um orçamento fixo.
     out.wood = out.mesh.idx.len();
-    // alvo cresce com a árvore: jovem rala, adulta cheia (pinheiro um pouco mais)
-    let target = ((30.0 + h * 2.5) * if whorl { 1.2 } else { 1.0 }).clamp(30.0, 110.0);
-    let keep = if canopy.is_empty() {
-        0.0
-    } else {
-        (target / 5.0 / canopy.len() as f32).clamp(0.02, 1.0)
-    };
-    for (from, to, level) in canopy.iter().copied() {
-        if sil.style == LeafStyle::Simple && rng.next() > keep {
-            continue;
+    if !canopy.is_empty() {
+        let h_copa = (h - hb).max(0.8);
+        // fator de forma da silhueta frontal
+        let kappa = if !sil.has_trunk {
+            1.35
+        } else {
+            match env {
+                "cone" => 1.0,
+                "coluna" => 1.25,
+                _ => 1.6,
+            }
+        };
+        let a_sil = (kappa * rc * h_copa).max(1e-3);
+        let v_copa = (rc * rc * h_copa).max(1e-3);
+        // C ~ 0,75 de cobertura opaca
+        let tau = 1.4f32;
+        let gamma = 1.0f32;
+        // N = [(4·τ·A) / (π·γ²·V^(2/3))]³  (une Poisson e espaçamento d_viz)
+        let n_opt = ((4.0 * tau * a_sil)
+            / (std::f32::consts::PI * gamma * gamma * v_copa.powf(2.0 / 3.0)))
+        .powi(3);
+        let [bmin, bmax] = cluster_style(name).0;
+        let bunch = ((bmin + bmax) as f32 * 0.5).max(2.0);
+        // frondes e fios ocupam o segmento inteiro (1 unidade por ponta); os
+        // demais repartem o N óptico em cachos
+        let n_sup = if sil.style == LeafStyle::Simple {
+            ((n_opt.clamp(6.0, 600.0) / bunch).round() as usize).clamp(1, canopy.len())
+        } else {
+            canopy.len().min(80)
+        };
+        // r_f sai do N efetivo: τ = N·π·r_f² / A  (copa cheia sem virar bloco)
+        let n_actual = if sil.style == LeafStyle::Simple {
+            n_sup as f32 * bunch
+        } else {
+            n_sup as f32
+        };
+        let d_viz = (v_copa / n_actual).powf(1.0 / 3.0);
+        let r_f = ((tau * a_sil) / (std::f32::consts::PI * n_actual))
+            .sqrt()
+            .max(0.375 * d_viz)
+            .min(0.575 * d_viz);
+        // amostragem estratificada: um segmento sorteado por estrato
+        let strata = canopy.len() as f32 / n_sup as f32;
+        for i in 0..n_sup {
+            let lo = (i as f32 * strata) as usize;
+            let hi = (((i + 1) as f32 * strata) as usize).min(canopy.len());
+            if hi <= lo {
+                continue;
+            }
+            let pick = lo + ((rng.next() * (hi - lo) as f32) as usize).min(hi - lo - 1);
+            let (from, to, level) = canopy[pick];
+            spawn_foliage(&mut out, &sil, name, from, to, rc, h, r_f, level, &mut rng);
         }
-        spawn_foliage(&mut out, &sil, name, from, to, rc, h, level, &mut rng);
     }
     out
 }
@@ -873,7 +917,9 @@ mod tests {
         // mais velha = mais alta, mais galhos e mais folhas
         assert!(o.height > y.height, "{} vs {}", o.height, y.height);
         assert!(o.branches > y.branches);
-        assert!(o.leaves > y.leaves);
+        // com fechamento óptico o que cresce é a geometria total (a contagem de
+        // volumes depende da porosidade, não da idade)
+        assert!(o.mesh.idx.len() > y.mesh.idx.len());
         assert!(!o.mesh.idx.is_empty());
         // mesma seed, mesma malha
         let o2 = grow(a, "CommonTree", 0.75, 0.8, 0.5, 0.9, 90.0, 7);
