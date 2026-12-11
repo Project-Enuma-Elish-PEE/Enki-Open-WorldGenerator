@@ -48,9 +48,6 @@ pub(super) fn blur_cols_scalar(src: &[f32], dst: &mut [f32], n: usize) {
     }
 }
 
-// ------------------------------------------------------------------ x86
-#[cfg(target_arch = "x86_64")]
-
 /// Insolação por aspecto com raio configurável (em células).
 /// `insolation_scalar` é o caso de raio 1, usado como referência dos kernels.
 #[allow(clippy::too_many_arguments)]

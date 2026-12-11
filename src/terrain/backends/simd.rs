@@ -98,6 +98,7 @@ fn resolve() -> Backend {
 }
 
 // ------------------------------------------------------------------ escalar
+#[cfg(target_arch = "x86_64")]
 mod x86 {
     use super::*;
 
