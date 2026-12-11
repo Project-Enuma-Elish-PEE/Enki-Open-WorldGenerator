@@ -111,10 +111,10 @@ pub static SPECIES: &[Species] = &[
     sp("TreeStump", Kind::Rock, (0.30, 0.72), (0.35, 0.85), (0.0, 1800.0), 1.0, false, 0.15, 0.8),
     // ---- animais
     sp("Husky", Kind::Animal, (0.00, 0.26), (0.25, 0.85), (400.0, 2800.0), 1.4, false, 0.5, 0.6),
-    sp("Wolf", Kind::Animal, (0.00, 0.36), (0.30, 0.92), (300.0, 2600.0), 1.6, false, 0.4, 0.8),
-    sp("Fox", Kind::Animal, (0.16, 0.58), (0.15, 0.60), (0.0, 2200.0), 1.2, false, 0.5, 0.4),
+    sp("Wolf", Kind::Animal, (0.00, 0.36), (0.30, 0.92), (300.0, 2600.0), 1.6, false, 0.15, 0.8),
+    sp("Fox", Kind::Animal, (0.16, 0.58), (0.15, 0.60), (0.0, 2200.0), 1.2, false, 0.4, 0.4),
     sp("Stag", Kind::Animal, (0.26, 0.64), (0.35, 0.92), (0.0, 2200.0), 1.4, false, 0.5, 1.5),
-    sp("Deer", Kind::Animal, (0.26, 0.66), (0.30, 0.88), (0.0, 2200.0), 1.4, false, 0.5, 1.2),
+    sp("Deer", Kind::Animal, (0.26, 0.66), (0.30, 0.88), (0.0, 2200.0), 1.4, false, 0.6, 1.2),
     sp("ShibaInu", Kind::Animal, (0.34, 0.72), (0.28, 0.82), (0.0, 1800.0), 1.0, false, 0.3, 0.4),
     sp("Horse", Kind::Animal, (0.40, 0.82), (0.18, 0.62), (0.0, 1600.0), 0.8, false, 0.4, 1.6),
     sp("Bull", Kind::Animal, (0.40, 0.82), (0.22, 0.68), (0.0, 1600.0), 0.8, false, 0.3, 1.5),
@@ -262,8 +262,10 @@ impl Spacing {
         Self { cell: 48.0, grid: HashMap::new() }
     }
 
-    fn ok(&mut self, x: f32, z: f32, kind: Kind) -> bool {
-        let d = min_dist(kind);
+    /// `fit` (0..1) = aptidão × máscara de densidade: onde é alto o raio
+    /// encolhe (floresta fechada), onde é baixo cresce (campo aberto).
+    fn ok(&mut self, x: f32, z: f32, kind: Kind, fit: f32) -> bool {
+        let d = min_dist(kind) * (1.55 - 1.05 * fit.clamp(0.0, 1.0));
         let r = (d / self.cell).ceil() as i32;
         let (cx, cz) = ((x / self.cell).floor() as i32, (z / self.cell).floor() as i32);
         for dz in -r..=r {
@@ -325,7 +327,8 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
             if r < veg {
                 if let Some(id) = pick(t, hm, alt, slope, wet, false, k, seed) {
                     if let Some(q) = place(x, z, h, cs, id, k, seed) {
-                        if spacing.ok(q.x, q.z, species_kind(id)) {
+                        let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, wet);
+                        if spacing.ok(q.x, q.z, species_kind(id), fit) {
                             out.push(q);
                         }
                     }
@@ -337,7 +340,8 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
             if ra < ani {
                 if let Some(id) = pick(t, hm, alt, slope, wet, true, k, seed) {
                     if let Some(q) = place(x, z, h, cs, id, k, seed) {
-                        if spacing.ok(q.x, q.z, species_kind(id)) {
+                        let fit = grove * suitability(&SPECIES[id as usize], t, hm, alt, slope, wet);
+                        if spacing.ok(q.x, q.z, species_kind(id), fit) {
                             out.push(q);
                         }
                     }
