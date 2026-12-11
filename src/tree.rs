@@ -943,11 +943,11 @@ pub fn grow(
                 let p = add(from, mul(span, t));
                 let ang = (branch_i * n_lv + k) as f32 * 2.399_963_2;
                 let side = add(mul(u, ang.cos()), mul(v, ang.sin()));
-                let ll = (sl * 0.35).clamp(0.08, 0.45);
+                let ll = (sl * 0.55).clamp(0.10, 0.80);
                 leaflet(&mut out.mesh, p, add(p, mul(side, ll)), ll * 0.28);
             }
         }
-        let leaf_size = (rc * 0.16).clamp(0.12, 1.1);
+        let leaf_size = (rc * 0.30).clamp(0.20, 2.0);
         // teto de cards: a copa não precisa de uma folha por ponta minúscula
         let max_cards = ((60.0 + h * 4.0) as usize).clamp(40, 220);
         // distribui as pontas: passo uniforme em vez de pegar só as primeiras
