@@ -338,9 +338,15 @@ O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
   nó só), é preso dentro da casca (nada de galho saindo da copa) e as pontas
   que terminam longe de qualquer tufo são podadas - nenhum "arame" atravessa
   a copa. Galhos de ordem baixa saem grossos e o raio acompanha a idade.
+- Um tufo por célula (o tufo já é 3D e antes eram 3 cards no mesmo ponto):
+  mesmo volume com ~40% menos vértices e triângulos por árvore.
 - `tools/render_tree.py` rasteriza o OBJ gerado (madeira/folha, 4 ângulos) para
   conferir silhueta sem abrir o launcher: `python3 tools/render_tree.py
   Olmo.obj saida.png` (requer numpy e Pillow).
+- Pendências conhecidas da folhagem: (1) em quantidades altas as folhas
+  entortam porque cada folíolo é um losango plano preso a uma direção; (2) o
+  salgueiro é difícil de vestir folha a folha por os fios serem muito longos -
+  candidato a folhagem por tufos ao longo do fio, não folíolos individuais.
 - O OBJ do preview separa `usemtl wood` (tronco/galhos) de `usemtl leaf`
   (copa), para o launcher desenhar madeira e folhagem em paletas diferentes.
 - No render, árvores usam 4 variantes procedurais por espécie (idade por

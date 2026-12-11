@@ -653,7 +653,7 @@ fn leaf_card(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], rng: &mut Rn
     let c = add(at, mul(w, size * 0.55));
     tube(m, at, c, size * 0.03, size * 0.018, 3);
     // tufo: folhas espalhadas num elipsoide achatado ao longo do eixo
-    let n = 20;
+    let n = 28;
     for k in 0..n {
         let z = rng.range(-1.0, 1.0);
         let ring = (1.0 - z * z).max(0.0).sqrt();
@@ -663,7 +663,7 @@ fn leaf_card(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], rng: &mut Rn
             c,
             add(
                 add(mul(u, ang.cos() * rr), mul(v, ang.sin() * rr)),
-                mul(w, z * size * 0.32),
+                mul(w, z * size * 0.50),
             ),
         );
         let out = norm([p[0] - c[0], p[1] - c[1] + size * 0.08, p[2] - c[2]]);
@@ -1109,18 +1109,12 @@ pub fn grow(
                 leaflet(&mut out.mesh, p, add(p, mul(side, ll)), ll * 0.30);
             }
         }
-        // tufos dentro das células: camada externa maior (fecha a silhueta)
+        // um tufo por célula: o tufo já é 3D, não precisa de 3 cards no mesmo
+        // ponto; a camada externa é maior e fecha a silhueta
         for &(_, q, _, outer) in &cells {
-            let size = if outer { card0 * 1.15 } else { card0 * 0.90 };
-            for j in 0..3 {
-                let axis = [rng.range(-0.5, 0.5), 1.0, rng.range(-0.5, 0.5)];
-                let axis = match j {
-                    0 => axis,
-                    1 => [axis[2], axis[1], -axis[0]],
-                    _ => [axis[2], -axis[1], axis[0]],
-                };
-                leaf_card(&mut out.mesh, q, size, axis, &mut rng);
-            }
+            let size = if outer { card0 * 1.35 } else { card0 * 1.10 };
+            let axis = [rng.range(-0.25, 0.25), 1.0, rng.range(-0.25, 0.25)];
+            leaf_card(&mut out.mesh, q, size, axis, &mut rng);
             out.leaves += 1;
         }
         return out;
