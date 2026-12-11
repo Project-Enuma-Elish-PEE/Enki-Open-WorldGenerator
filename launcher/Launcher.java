@@ -535,23 +535,30 @@ public final class Launcher extends JFrame {
             PlantMesh m = new PlantMesh();
             List<float[]> vs = new ArrayList<>();
             List<int[]> fs = new ArrayList<>();
+            List<Integer> mats = new ArrayList<>();
+            int mat = 1; // 0 = madeira, 1 = folhagem
             for (String line : Files.readAllLines(f)) {
                 if (line.startsWith("v ")) {
                     String[] t = line.trim().split("\\s+");
                     vs.add(new float[] {Float.parseFloat(t[1]), Float.parseFloat(t[2]), Float.parseFloat(t[3])});
+                } else if (line.startsWith("usemtl")) {
+                    mat = line.trim().split("\\s+")[1].equals("leaf") ? 1 : 0;
                 } else if (line.startsWith("f ")) {
                     String[] t = line.trim().split("\\s+");
                     int[] idx = new int[t.length - 1];
                     for (int i = 1; i < t.length; i++) idx[i - 1] = Integer.parseInt(t[i].split("/")[0]) - 1;
                     fs.add(idx);
+                    mats.add(mat);
                 }
             }
-            for (int[] idx : fs) {
+            for (int fi = 0; fi < fs.size(); fi++) {
+                int[] idx = fs.get(fi);
+                float mt = mats.get(fi);
                 for (int k = 1; k + 1 < idx.length; k++) {
                     float[] a = vs.get(idx[0]);
                     float[] b = vs.get(idx[k]);
                     float[] c = vs.get(idx[k + 1]);
-                    m.tris.add(new float[] {a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]});
+                    m.tris.add(new float[] {a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], mt});
                 }
             }
             // caixa do modelo calculada uma vez (girar em Y não muda raio nem altura)
@@ -568,13 +575,15 @@ public final class Launcher extends JFrame {
     /** desenha a planta girando em torno de Y (buffers reutilizados, bucket sort) */
     private static final class PlantView extends JPanel {
         private static final int BUCKETS = 1024;
-        /** paleta fixa de sombreamento (evita um Color por triângulo por quadro) */
+        /** paletas fixas de sombreamento (evitam um Color por triângulo por quadro) */
         private static final Color[] SHADES = new Color[64];
+        private static final Color[] WOOD = new Color[64];
         static {
             for (int i = 0; i < SHADES.length; i++) {
                 double k = i / (double) (SHADES.length - 1);
                 int v = (int) (60 + 160 * k);
                 SHADES[i] = new Color(v, Math.min(255, (int) (v * 1.1) + 20), (int) (v * 0.8));
+                WOOD[i] = new Color((int) (80 + 100 * k), (int) (55 + 60 * k), (int) (35 + 30 * k));
             }
         }
 
@@ -585,6 +594,7 @@ public final class Launcher extends JFrame {
         private int[] order;
         private int[] bucketHead;
         private int[] bucketNext;
+        private int[] mat; // 0 = madeira, 1 = folhagem
         private final int[] px = new int[3];
         private final int[] py = new int[3];
         private long lastPaintNanos;
@@ -601,6 +611,8 @@ public final class Launcher extends JFrame {
             order = new int[n];
             bucketNext = new int[n];
             bucketHead = new int[BUCKETS];
+            mat = new int[n];
+            for (int i = 0; i < n; i++) mat[i] = (int) m.tris.get(i)[9];
             repaint();
         }
 
@@ -665,7 +677,7 @@ public final class Launcher extends JFrame {
                 int i = order[j];
                 double k = 1.0 - (proj[i * 7 + 6] - dmin) / span; // perto = claro
                 int si = (int) Math.max(0, Math.min(SHADES.length - 1, Math.round(k * (SHADES.length - 1))));
-                g.setColor(SHADES[si]);
+                g.setColor((mat[i] == 1 ? SHADES : WOOD)[si]);
                 for (int v = 0; v < 3; v++) {
                     px[v] = (int) proj[i * 7 + v * 2];
                     py[v] = (int) proj[i * 7 + v * 2 + 1];

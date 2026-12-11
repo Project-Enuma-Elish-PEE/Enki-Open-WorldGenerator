@@ -308,7 +308,7 @@ fn plant(o: &Opts) {
     let dir = o.out.trim_end_matches('/').to_string();
     std::fs::create_dir_all(&dir).unwrap();
     let path = format!("{dir}/{}.obj", sp.name);
-    enki::obj::write(std::path::Path::new(&path), &g.mesh).unwrap();
+    enki::obj::write(std::path::Path::new(&path), &g.mesh, g.wood).unwrap();
     println!("{path}");
     eprintln!(
         "[plant] {} · {:.1} m · copa {:.1} m · {} galhos · {} folhas",

@@ -322,7 +322,13 @@ O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
   diâmetro e altura por idade, copa, base do tronco, bifurcação e conservação
   de área (da Vinci), com 21 arquétipos (bioma × estágio sucessional).
 - `grow()` transforma clima + idade em malha (tronco, galhos por filotaxia,
-  folhas): idade define diâmetro, altura, nº de níveis, galhos e folhas.
+  copa): idade define diâmetro, altura, nº de níveis, galhos e densidade.
+- A copa é feita de sub-clusters volumétricos (octaedros subdivididos e
+  deformados) orientados pelo galho, com desvio lateral em 3D - nada de discos
+  planos empilhados. O orçamento de triângulos cresce com a altura e o pinheiro
+  ganha reforço para a saia do cone.
+- O OBJ do preview separa `usemtl wood` (tronco/galhos) de `usemtl leaf`
+  (copa), para o launcher desenhar madeira e folhagem em paletas diferentes.
 - No render, árvores usam 4 variantes procedurais por espécie (idade por
   variante) em vez do modelo fixo; o resto das espécies usa os OBJ.
 - Silhuetas por espécie: pinheiro em cone com saia, bétula de copa alta,

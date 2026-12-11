@@ -43,7 +43,8 @@ fn vertex_index(tok: &str, count: usize) -> Option<u32> {
 }
 
 /// Grava a malha em OBJ (v/vn/f) - formato que o launcher lê para o preview.
-pub fn write(path: &Path, m: &Mesh) -> std::io::Result<()> {
+/// Os primeiros `wood` índices viram `usemtl wood`; o resto, `usemtl leaf`.
+pub fn write(path: &Path, m: &Mesh, wood: usize) -> std::io::Result<()> {
     let mut s = String::with_capacity(m.pos.len() * 60);
     s.push_str("# Enki plant\n");
     for p in &m.pos {
@@ -52,7 +53,13 @@ pub fn write(path: &Path, m: &Mesh) -> std::io::Result<()> {
     for n in &m.nrm {
         s.push_str(&format!("vn {} {} {}\n", n[0], n[1], n[2]));
     }
-    for t in m.idx.chunks(3) {
+    let mut mat = "";
+    for (i, t) in m.idx.chunks(3).enumerate() {
+        let want = if i * 3 < wood { "wood" } else { "leaf" };
+        if want != mat {
+            s.push_str(&format!("usemtl {want}\n"));
+            mat = want;
+        }
         s.push_str(&format!(
             "f {0}//{0} {1}//{1} {2}//{2}\n",
             t[0] + 1,
