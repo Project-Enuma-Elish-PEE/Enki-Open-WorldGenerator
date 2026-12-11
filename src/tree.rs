@@ -308,16 +308,49 @@ fn leaf(m: &mut Mesh, at: [f32; 3], size: f32, ang: f32) {
     m.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
+/// Ajustes de silhueta por espécie: (início da copa em fração de H, queda dos
+/// galhos, multiplicador de folhas, tem tronco).
+fn silhouette(name: &str) -> (f32, f32, f32, bool) {
+    match name {
+        // cone desde a base, galhos caindo como saia
+        n if n.starts_with("Pine") => (0.10, 0.50, 1.2, true),
+        // copa alta: tronco longo e limpo até em cima
+        "BirchTree" | "BirchTree_Autumn" => (0.62, 0.05, 1.0, true),
+        // carvalho: copa larga e esparsa, tronco grosso
+        "CommonTree" => (0.32, 0.15, 0.55, true),
+        // palmeira: folhagem só no ápice
+        "PalmTree" => (0.88, -0.05, 1.4, true),
+        // chorão: galhos caindo como chuva
+        "Willow" => (0.42, 0.60, 1.3, true),
+        // arbusto: sem tronco, só galhinhos e folhas densas
+        "Bush" | "Bush_Snow" | "BushBerries" => (0.0, 0.10, 1.6, false),
+        "Plant" => (0.0, 0.20, 1.2, false),
+        _ => (0.30, 0.10, 1.0, true),
+    }
+}
+
 /// Gera a árvore de um arquétipo para um clima e uma idade (anos efetivos).
 /// A idade escala diâmetro, altura, nº de níveis, galhos e folhas.
-pub fn grow(a: &Archetype, temp01: f32, humid: f32, stage: f32, light: f32, age: f32, seed: u32) -> Grown {
+#[allow(clippy::too_many_arguments)]
+pub fn grow(
+    a: &Archetype,
+    name: &str,
+    temp01: f32,
+    humid: f32,
+    stage: f32,
+    light: f32,
+    age: f32,
+    seed: u32,
+) -> Grown {
     let t = temp_c(temp01);
     let ft = f_temp(t, a.t[0], a.t[1], a.t[2]);
     let fw = f_water(humid, a.w[0], a.w[1], a.w[2], a.w[3]);
     // aptidão relativa: o estágio da espécie pesa no estabelecimento
     let e = establishment(ft, fw, light, a.l_min) * weight(ft, fw, stage, mu(a.level)).max(0.0);
+    let (crown_start, droop, leaf_mult, has_trunk) = silhouette(name);
     let d = diameter(a.d_max, a.r, e, age, a.m);
-    let h = height(a.h_max, a.a, d, a.b);
+    // arbusto não é árvore: no máximo ~1 m
+    let h = if has_trunk { height(a.h_max, a.a, d, a.b) } else { height(a.h_max, a.a, d, a.b).min(1.0) };
     let rc = crown_radius(a.c, a.d, d, 0.3);
     let hb = base_height(h, a.beta[0], a.beta[1], light);
 
@@ -341,10 +374,12 @@ pub fn grow(a: &Archetype, temp01: f32, humid: f32, stage: f32, light: f32, age:
     let segs = (3 + (age / 22.0) as usize).clamp(3, 12);
     let taper = (0.30 + 0.020 * age).clamp(0.30, 0.72);
     let mut prev = [0.0f32, 0.0, 0.0];
+    let segs = if has_trunk { segs } else { 1 };
+    let trunk_top = hb.max(h * crown_start);
     for k in 1..=segs {
         let f = k as f32 / segs as f32;
         let tort = a.tort.to_radians() * rng.range(-1.0, 1.0) * (0.6 + age / 120.0);
-        let p = [tort.cos() * f * 0.8, hb * f, tort.sin() * f * 0.8];
+        let p = [tort.cos() * f * 0.8, trunk_top * f, tort.sin() * f * 0.8];
         let r0 = trunk_r * (1.0 - taper * (k - 1) as f32 / segs as f32);
         let r1 = trunk_r * (1.0 - taper * f);
         // base alargada (sapopema) nos primeiros metros de árvores adultas
@@ -379,7 +414,7 @@ pub fn grow(a: &Archetype, temp01: f32, humid: f32, stage: f32, light: f32, age:
                     _ => (level + b as u32) as f32 * std::f32::consts::PI,
                 };
                 // direção: ângulo θ com a vertical, tropismo puxando para cima
-                let up = (theta.cos() + g_trop).clamp(0.15, 1.0);
+                let up = (theta.cos() + g_trop - droop * (level as f32 + 1.0) * 0.18).clamp(0.10, 1.0);
                 let radial = (1.0 - up * up).max(0.0).sqrt();
                 let len = h * 0.20
                     * eta.powi(level as i32)
@@ -391,7 +426,7 @@ pub fn grow(a: &Archetype, temp01: f32, humid: f32, stage: f32, light: f32, age:
                 out.branches += 1;
                 next.push((to, rr * 0.6));
                 // folhas nas pontas: mais com idade e copa
-                let n_leaves = ((rc * age * 0.12).clamp(0.0, 14.0) as u32) + 1;
+                let n_leaves = (((rc * age * 0.12).clamp(0.0, 14.0)) * leaf_mult) as u32 + 1;
                 for _ in 0..n_leaves {
                     let off = [rng.range(-0.3, 0.3) * rc, rng.range(0.0, 0.5), rng.range(-0.3, 0.3) * rc];
                     leaf(&mut out.mesh, add(to, off), 0.25 + 0.02 * age, rng.range(0.0, std::f32::consts::TAU));
@@ -433,19 +468,19 @@ mod tests {
     #[test]
     fn arvore_cresce_com_idade_e_é_determinística() {
         let a = &ARCHETYPES[1]; // tr_sec
-        let y = grow(a, 0.75, 0.8, 0.5, 0.9, 8.0, 7);
-        let o = grow(a, 0.75, 0.8, 0.5, 0.9, 90.0, 7);
+        let y = grow(a, "CommonTree", 0.75, 0.8, 0.5, 0.9, 8.0, 7);
+        let o = grow(a, "CommonTree", 0.75, 0.8, 0.5, 0.9, 90.0, 7);
         // mais velha = mais alta, mais galhos e mais folhas
         assert!(o.height > y.height, "{} vs {}", o.height, y.height);
         assert!(o.branches > y.branches);
         assert!(o.leaves > y.leaves);
         assert!(!o.mesh.idx.is_empty());
         // mesma seed, mesma malha
-        let o2 = grow(a, 0.75, 0.8, 0.5, 0.9, 90.0, 7);
+        let o2 = grow(a, "CommonTree", 0.75, 0.8, 0.5, 0.9, 90.0, 7);
         assert_eq!(o.mesh.idx, o2.mesh.idx);
         assert_eq!(o.mesh.pos.len(), o2.mesh.pos.len());
         // clima incompatível = sem árvore
-        let none = grow(a, 0.02, 0.5, 0.5, 0.9, 90.0, 7);
+        let none = grow(a, "CommonTree", 0.02, 0.5, 0.5, 0.9, 90.0, 7);
         assert!(none.mesh.idx.is_empty());
     }
 

@@ -739,7 +739,7 @@ impl Renderer {
                         let humid = (sp.h.0 + sp.h.1) * 0.5;
                         let stage = crate::tree::mu(a.level);
                         let age = 25.0 + variant as f32 * 30.0;
-                        let g = crate::tree::grow(a, temp01, humid, stage, 0.8, age, key ^ 0x51ed_270b);
+                        let g = crate::tree::grow(a, name, temp01, humid, stage, 0.8, age, key ^ 0x51ed_270b);
                         g.mesh
                     } else {
                         let Some(path) = crate::terrain::scatter::model_obj(name) else { continue };

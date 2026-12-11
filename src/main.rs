@@ -300,7 +300,7 @@ fn plant(o: &Opts) {
     let temp01 = (sp.t.0 + sp.t.1) * 0.5;
     let humid = (sp.h.0 + sp.h.1) * 0.5;
     let stage = enki::tree::mu(a.level);
-    let g = enki::tree::grow(a, temp01, humid, stage, 0.8, o.age, o.p.seed ^ 0x51ed_270b);
+    let g = enki::tree::grow(a, sp.name, temp01, humid, stage, 0.8, o.age, o.p.seed ^ 0x51ed_270b);
     if g.mesh.idx.is_empty() {
         eprintln!("[plant] {} não cresce com esse clima", sp.name);
         std::process::exit(1);
