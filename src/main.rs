@@ -41,6 +41,10 @@ struct Opts {
     connect: Option<String>,
     /// chunks ao redor do spawn ao conectar
     radius: i32,
+    /// espécie do preview `plant`
+    species: String,
+    /// idade (anos efetivos) do preview `plant`
+    age: f32,
 }
 
 fn parse() -> Opts {
@@ -64,6 +68,8 @@ fn parse() -> Opts {
         sets: Vec::new(),
         connect: None,
         radius: 2,
+        species: "BirchTree".into(),
+        age: 60.0,
     };
     o.p.droplets = 0; // 0 = automático (proporcional à grade), resolvido depois do laço
     let mut i = 2;
@@ -121,6 +127,8 @@ fn parse() -> Opts {
             "--simd" => std::env::set_var("WORLDGEN_SIMD", v),
             "--connect" => o.connect = Some(v),
             "--radius" => o.radius = v.parse().unwrap_or(2).clamp(0, 16),
+            "--species" => o.species = v,
+            "--age" => o.age = v.parse::<f32>().unwrap_or(60.0).clamp(1.0, 400.0),
             "--set" => match v.split_once('=') {
                 Some((k, val)) => o.sets.push((k.trim().to_string(), val.trim().to_string())),
                 None => eprintln!("[enki] --set espera chave=valor (recebi {v})"),
@@ -243,6 +251,16 @@ fn main() {
         tuning_params();
         return;
     }
+    if o.cmd == "species" {
+        for sp in enki::terrain::scatter::SPECIES {
+            println!("{}|{:?}", sp.name, sp.kind);
+        }
+        return;
+    }
+    if o.cmd == "plant" {
+        plant(&o);
+        return;
+    }
     if let Err(e) = terrain::tuning::init(&o.sets) {
         eprintln!("[enki] configuração inválida: {e}");
         std::process::exit(2);
@@ -263,8 +281,39 @@ fn main() {
             shot(world, &o, vis)
         }
         "run" => run(world, &o, loaded.stream, loaded.props),
-        other => eprintln!("comandos: gen | map | shot | run | params  (recebi {other})"),
+        other => eprintln!("comandos: gen | map | shot | run | params | species | plant  (recebi {other})"),
     }
+}
+
+/// Exporta a malha de uma planta (espécie + idade) em OBJ para o launcher.
+fn plant(o: &Opts) {
+    use enki::terrain::scatter::{Kind, SPECIES};
+    let Some(sp) = SPECIES.iter().find(|s| s.name == o.species) else {
+        eprintln!("[plant] espécie desconhecida: {} (use `enki species`)", o.species);
+        std::process::exit(1);
+    };
+    if matches!(sp.kind, Kind::Animal) {
+        eprintln!("[plant] {} é animal; o preview é de planta", sp.name);
+        std::process::exit(1);
+    }
+    let a = enki::tree::archetype_for(sp.name);
+    let temp01 = (sp.t.0 + sp.t.1) * 0.5;
+    let humid = (sp.h.0 + sp.h.1) * 0.5;
+    let stage = enki::tree::mu(a.level);
+    let g = enki::tree::grow(a, temp01, humid, stage, 0.8, o.age, o.p.seed ^ 0x51ed_270b);
+    if g.mesh.idx.is_empty() {
+        eprintln!("[plant] {} não cresce com esse clima", sp.name);
+        std::process::exit(1);
+    }
+    let dir = o.out.trim_end_matches('/').to_string();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = format!("{dir}/{}.obj", sp.name);
+    enki::obj::write(std::path::Path::new(&path), &g.mesh).unwrap();
+    println!("{path}");
+    eprintln!(
+        "[plant] {} · {:.1} m · copa {:.1} m · {} galhos · {} folhas",
+        sp.name, g.height, g.crown, g.branches, g.leaves
+    );
 }
 
 /// Lista os ajustes finos para interfaces: grupo|chave|tipo|valor padrão.

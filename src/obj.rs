@@ -42,6 +42,27 @@ fn vertex_index(tok: &str, count: usize) -> Option<u32> {
     (k >= 0 && (k as usize) < count).then_some(k as u32)
 }
 
+/// Grava a malha em OBJ (v/vn/f) - formato que o launcher lê para o preview.
+pub fn write(path: &Path, m: &Mesh) -> std::io::Result<()> {
+    let mut s = String::with_capacity(m.pos.len() * 60);
+    s.push_str("# Enki plant\n");
+    for p in &m.pos {
+        s.push_str(&format!("v {} {} {}\n", p[0], p[1], p[2]));
+    }
+    for n in &m.nrm {
+        s.push_str(&format!("vn {} {} {}\n", n[0], n[1], n[2]));
+    }
+    for t in m.idx.chunks(3) {
+        s.push_str(&format!(
+            "f {0}//{0} {1}//{1} {2}//{2}\n",
+            t[0] + 1,
+            t[1] + 1,
+            t[2] + 1
+        ));
+    }
+    std::fs::write(path, s)
+}
+
 pub fn load(path: &Path) -> std::io::Result<Mesh> {
     let f = std::fs::File::open(path)?;
     let mut pos: Vec<[f32; 3]> = Vec::new();

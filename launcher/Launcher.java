@@ -115,6 +115,13 @@ public final class Launcher extends JFrame {
     private final JTextField tuneFilter = new JTextField();
     private boolean tuneLoaded;
 
+    // ---- aba Natureza: preview 3D girando de uma planta ----
+    private final JComboBox<String> plantSpecies = new JComboBox<>();
+    private final JSlider plantAge = new JSlider(1, 130, 60);
+    private final PlantView plantView = new PlantView();
+    private final JLabel plantInfo = new JLabel(" ");
+    private final Timer plantTimer = new Timer(40, e -> plantView.spin());
+
     private Launcher() {
         super("Enki Launcher");
         simd.setSelectedItem(s.simd);
@@ -135,6 +142,7 @@ public final class Launcher extends JFrame {
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Mapa", mapTab());
         tabs.addTab("Mundos", worldsTab());
+        tabs.addTab("Natureza", natureTab());
         tabs.addTab("Avançado", advancedTab());
         tabs.addChangeListener(e -> {
             if ("Avançado".equals(tabs.getTitleAt(tabs.getSelectedIndex()))) loadTuning(false);
@@ -421,6 +429,202 @@ public final class Launcher extends JFrame {
         p.add(new JScrollPane(worldList), BorderLayout.CENTER);
         p.add(bar, BorderLayout.SOUTH);
         return p;
+    }
+
+    // ================================================================ natureza
+    /** aba geral: substitui o menu principal e só mostra a planta girando */
+    private JPanel natureTab() {
+        if (plantSpecies.getItemCount() == 0) {
+            for (String line : runCapture("species")) {
+                String[] f = line.split("\\|");
+                if (f.length >= 2 && !f[1].equals("Animal")) plantSpecies.addItem(f[0]);
+            }
+        }
+        plantSpecies.addActionListener(e -> regenPlant());
+        plantAge.addChangeListener(e -> {
+            if (!plantAge.getValueIsAdjusting()) regenPlant();
+        });
+        JButton regen = new JButton("Gerar de novo");
+        regen.addActionListener(e -> regenPlant());
+        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        bar.add(new JLabel("Espécie:"));
+        bar.add(plantSpecies);
+        bar.add(new JLabel("Idade:"));
+        plantAge.setPreferredSize(new Dimension(160, 24));
+        plantAge.setPaintTicks(true);
+        plantAge.setMajorTickSpacing(30);
+        bar.add(plantAge);
+        bar.add(regen);
+        bar.add(plantInfo);
+        JPanel p = new JPanel(new BorderLayout());
+        p.add(bar, BorderLayout.NORTH);
+        p.add(plantView, BorderLayout.CENTER);
+        plantTimer.start();
+        SwingUtilities.invokeLater(this::regenPlant);
+        return p;
+    }
+
+    /** gera o OBJ da planta escolhida com o motor e carrega no preview */
+    private void regenPlant() {
+        Object sp = plantSpecies.getSelectedItem();
+        if (sp == null) return;
+        Path out = Path.of(System.getProperty("java.io.tmpdir"), "enki-plant-preview");
+        List<String> cmd = List.of(
+            exePath(), "plant", "--species", sp.toString(),
+            "--age", String.valueOf(plantAge.getValue()), "--out", out.toString()
+        );
+        try {
+            Process p = new ProcessBuilder(cmd).directory(workDir().toFile()).redirectErrorStream(true).start();
+            String path = null;
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (line.endsWith(".obj")) path = line;
+                }
+            }
+            p.waitFor();
+            if (path == null) {
+                plantInfo.setText("sem árvore para esse clima");
+                return;
+            }
+            PlantMesh m = PlantMesh.read(Path.of(path));
+            plantView.setMesh(m);
+            plantInfo.setText(m.tris.size() + " triângulos · " + plantAge.getValue() + " anos");
+        } catch (IOException | InterruptedException e) {
+            plantInfo.setText("erro: " + e.getMessage());
+        }
+    }
+
+    /** roda o motor e devolve as linhas da saída */
+    private List<String> runCapture(String... args) {
+        List<String> out = new ArrayList<>();
+        List<String> cmd = new ArrayList<>();
+        cmd.add(exePath());
+        cmd.addAll(List.of(args));
+        try {
+            Process p = new ProcessBuilder(cmd).directory(workDir().toFile()).redirectErrorStream(true).start();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) out.add(line);
+            }
+            p.waitFor();
+        } catch (IOException | InterruptedException e) {
+            append("erro ao rodar o motor: " + e.getMessage());
+        }
+        return out;
+    }
+
+    private String exePath() {
+        collect();
+        return s.exe();
+    }
+
+    private Path workDir() {
+        collect();
+        return s.workDir();
+    }
+
+    /** malha lida do OBJ: triângulos em sequência (x,y,z por vértice) */
+    private static final class PlantMesh {
+        final List<float[]> tris = new ArrayList<>();
+
+        static PlantMesh read(Path f) throws IOException {
+            PlantMesh m = new PlantMesh();
+            List<float[]> vs = new ArrayList<>();
+            List<int[]> fs = new ArrayList<>();
+            for (String line : Files.readAllLines(f)) {
+                if (line.startsWith("v ")) {
+                    String[] t = line.trim().split("\\s+");
+                    vs.add(new float[] {Float.parseFloat(t[1]), Float.parseFloat(t[2]), Float.parseFloat(t[3])});
+                } else if (line.startsWith("f ")) {
+                    String[] t = line.trim().split("\\s+");
+                    int[] idx = new int[t.length - 1];
+                    for (int i = 1; i < t.length; i++) idx[i - 1] = Integer.parseInt(t[i].split("/")[0]) - 1;
+                    fs.add(idx);
+                }
+            }
+            for (int[] idx : fs) {
+                for (int k = 1; k + 1 < idx.length; k++) {
+                    float[] a = vs.get(idx[0]);
+                    float[] b = vs.get(idx[k]);
+                    float[] c = vs.get(idx[k + 1]);
+                    m.tris.add(new float[] {a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]});
+                }
+            }
+            return m;
+        }
+    }
+
+    /** desenha a planta girando em torno de Y (sombreamento por profundidade) */
+    private static final class PlantView extends JPanel {
+        private PlantMesh mesh;
+        private double ang;
+
+        PlantView() {
+            setBackground(new Color(28, 30, 34));
+        }
+
+        void setMesh(PlantMesh m) {
+            mesh = m;
+            repaint();
+        }
+
+        void spin() {
+            if (mesh == null) return;
+            ang += 0.03;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            super.paintComponent(g0);
+            if (mesh == null) return;
+            Graphics2D g = (Graphics2D) g0;
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            double ca = Math.cos(ang);
+            double sa = Math.sin(ang);
+            // caixa do modelo (gira junto)
+            double maxR = 1e-3;
+            double maxY = 1e-3;
+            for (float[] t : mesh.tris) {
+                for (int k = 0; k < 3; k++) {
+                    double x = t[k * 3];
+                    double z = t[k * 3 + 2];
+                    maxR = Math.max(maxR, Math.hypot(x, z));
+                    maxY = Math.max(maxY, t[k * 3 + 1]);
+                }
+            }
+            double scale = Math.min(getWidth() * 0.42 / maxR, getHeight() * 0.82 / maxY);
+            double cx = getWidth() / 2.0;
+            double cy = getHeight() * 0.94;
+            List<float[]> proj = new ArrayList<>(); // x1,y1,x2,y2,x3,y3,profundidade
+            for (float[] t : mesh.tris) {
+                float[] q = new float[7];
+                double depth = 0;
+                for (int k = 0; k < 3; k++) {
+                    double x = t[k * 3];
+                    double y = t[k * 3 + 1];
+                    double z = t[k * 3 + 2];
+                    double rx = x * ca - z * sa;
+                    double rz = x * sa + z * ca;
+                    q[k * 2] = (float) (cx + rx * scale);
+                    q[k * 2 + 1] = (float) (cy - y * scale);
+                    depth += rz;
+                }
+                q[6] = (float) (depth / 3.0);
+                proj.add(q);
+            }
+            proj.sort((a, b) -> Float.compare(a[6], b[6]));
+            double dmin = proj.get(0)[6];
+            double dmax = proj.get(proj.size() - 1)[6];
+            double span = Math.max(1e-3, dmax - dmin);
+            for (float[] q : proj) {
+                double k = 1.0 - (q[6] - dmin) / span; // perto = claro
+                int v = (int) (60 + 160 * k);
+                g.setColor(new Color(v, (int) (v * 1.1) + 20 > 255 ? 255 : (int) (v * 1.1) + 20, (int) (v * 0.8)));
+                g.fillPolygon(new int[] {(int) q[0], (int) q[2], (int) q[4]}, new int[] {(int) q[1], (int) q[3], (int) q[5]}, 3);
+            }
+        }
     }
 
     // ================================================================ avançado
