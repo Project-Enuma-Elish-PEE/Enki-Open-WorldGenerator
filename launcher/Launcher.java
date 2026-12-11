@@ -4,6 +4,7 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
+import javax.swing.table.AbstractTableModel;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 import javax.swing.text.BadLocationException;
@@ -24,7 +25,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.ParseException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
@@ -91,9 +94,11 @@ public final class Launcher extends JFrame {
     private final MapView mapWindowView = new MapView();
     private JFrame mapWindow;
     private BufferedImage currentMap;
-    private final JComboBox<Path> mapFiles = new JComboBox<>();
+    private final MapTableModel mapModel = new MapTableModel();
+    private final JTable mapTable = new JTable(mapModel);
+    private final TableRowSorter<MapTableModel> mapSorter = new TableRowSorter<>(mapModel);
+    private final JTextField mapFilter = new JTextField();
     private boolean loadingMaps;
-    private Path openedMap;
 
     // ---- aba avançada (gerada a partir de `enki params`) ----
     private final DefaultTableModel tuneModel =
@@ -276,29 +281,61 @@ public final class Launcher extends JFrame {
         JButton open = new JButton("Abrir…");
         open.addActionListener(e -> openMapFile());
         JButton reload = new JButton("Recarregar");
-        reload.addActionListener(e -> refreshMapFiles(openedMap));
+        reload.addActionListener(e -> refreshMapFiles(null));
         JButton detach = new JButton("Janela");
         detach.setToolTipText("Abrir o mapa numa janela separada (redimensionável)");
         detach.addActionListener(e -> toggleMapWindow());
 
-        mapFiles.setPrototypeDisplayValue(Path.of("world_s0_n0000_d000000_r000_00000000_biomas.ppm"));
-        mapFiles.addActionListener(e -> {
-            if (loadingMaps) return;
-            Object it = mapFiles.getSelectedItem();
-            if (it instanceof Path f) loadMapFile(f);
+        mapTable.setRowSorter(mapSorter);
+        mapTable.setFillsViewportHeight(true);
+        mapTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        mapTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting() && !loadingMaps) loadSelectedMap();
+        });
+        // mais novo primeiro
+        mapSorter.setSortKeys(List.of(new RowSorter.SortKey(2, SortOrder.DESCENDING)));
+        mapFilter.setToolTipText("Filtra por mundo ou tipo de mapa");
+        mapFilter.getDocument().addDocumentListener(new DocumentListener() {
+            private void apply() {
+                String q = mapFilter.getText().trim();
+                mapSorter.setRowFilter(q.isEmpty() ? null : RowFilter.regexFilter("(?i)" + Pattern.quote(q)));
+            }
+
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                apply();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                apply();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                apply();
+            }
         });
 
         JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
-        bar.add(new JLabel("Mapa:"));
-        bar.add(mapFiles);
+        bar.add(new JLabel("Filtrar:"));
+        mapFilter.setColumns(10);
+        bar.add(mapFilter);
         bar.add(open);
         bar.add(reload);
         bar.add(detach);
 
+        JPanel left = new JPanel(new BorderLayout(4, 4));
+        left.add(bar, BorderLayout.NORTH);
+        left.add(new JScrollPane(mapTable), BorderLayout.CENTER);
+
+        JSplitPane sp = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, left, mapView);
+        sp.setResizeWeight(0.45);
+        sp.setDividerLocation(440);
+
         JPanel p = new JPanel(new BorderLayout());
-        p.add(bar, BorderLayout.NORTH);
-        p.add(mapView, BorderLayout.CENTER);
-        JLabel hint = new JLabel("  (arraste um .ppm/.png para cá, ou use \"Gerar mapas 2D\")");
+        p.add(sp, BorderLayout.CENTER);
+        JLabel hint = new JLabel("  (arraste um .ppm/.png para cá; cada mundo grava os mapas na própria pasta)");
         hint.setForeground(Color.GRAY);
         p.add(hint, BorderLayout.SOUTH);
         return p;
@@ -559,40 +596,63 @@ public final class Launcher extends JFrame {
     }
 
     // ================================================================ mapa
-    /** lista os mapas de out/ (e o aberto à mão); seleciona `keep` se ainda existir */
+    /** varre out/ (subpastas por mundo + arquivos soltos) e remonta a lista */
     private void refreshMapFiles(Path keep) {
         collect();
-        Path preferred = keep != null ? keep : openedMap;
         loadingMaps = true;
-        mapFiles.removeAllItems();
-        List<Path> found = new ArrayList<>();
+        mapModel.rows.clear();
         Path out = s.workDir().resolve("out");
-        for (String ext : new String[] {"ppm", "png"}) {
-            try (Stream<Path> st = Files.list(out)) {
-                st.filter(f -> f.getFileName().toString().toLowerCase(Locale.ROOT).endsWith("." + ext))
+        if (Files.isDirectory(out)) {
+            try (Stream<Path> st = Files.walk(out)) {
+                st.filter(Files::isRegularFile)
+                    .filter(f -> {
+                        String n = f.getFileName().toString().toLowerCase(Locale.ROOT);
+                        return n.endsWith(".ppm") || n.endsWith(".png");
+                    })
                     .sorted()
-                    .forEach(found::add);
+                    .forEach(f -> mapModel.rows.add(entryFor(f, out)));
             } catch (IOException ignored) {
-                // pasta out/ ainda não existe
+                // sem out/: nenhum mapa
             }
         }
-        for (Path f : found) mapFiles.addItem(f);
-        if (preferred != null && !found.contains(preferred)) mapFiles.addItem(preferred);
+        mapModel.fireTableDataChanged();
         loadingMaps = false;
-        if (preferred != null) {
-            mapFiles.setSelectedItem(preferred);
-            loadMapFile(preferred);
-        } else if (!found.isEmpty()) {
-            mapFiles.setSelectedIndex(0);
-            loadMapFile(found.get(0));
+        if (keep != null) {
+            selectMapPath(keep);
+        } else if (mapModel.getRowCount() > 0) {
+            mapTable.setRowSelectionInterval(0, 0);
         }
+    }
+
+    /** descreve um arquivo de mapa: pasta = mundo, nome = tipo, data e tamanho reais */
+    private static MapEntry entryFor(Path f, Path root) {
+        String name = f.getFileName().toString();
+        String kind = name.contains(".") ? name.substring(0, name.lastIndexOf('.')) : name;
+        while (kind.startsWith("_")) kind = kind.substring(1);
+        Path parent = f.getParent();
+        String world = parent != null && !parent.equals(root) ? parent.getFileName().toString() : "out";
+        String date = "?";
+        long size = 0;
+        try {
+            date = new SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date(Files.getLastModifiedTime(f).toMillis()));
+            size = Files.size(f);
+        } catch (IOException ignored) {
+            // arquivo sumiu entre a varredura e a leitura
+        }
+        return new MapEntry(f.toAbsolutePath(), world, kind, date, size);
+    }
+
+    private void loadSelectedMap() {
+        int view = mapTable.getSelectedRow();
+        if (view < 0) return;
+        MapEntry e = mapModel.rows.get(mapTable.convertRowIndexToModel(view));
+        loadMapFile(e.path);
     }
 
     private void loadMapFile(Path f) {
         try {
             showMap(readImage(f));
-            openedMap = f;
-            status.setText(" mapa: " + f.getFileName());
+            status.setText(" mapa: " + f.getFileName() + " (" + f.getParent().getFileName() + ")");
         } catch (IOException e) {
             showMap(null);
             append("mapa indisponível (" + f.getFileName() + "): " + e.getMessage());
@@ -614,18 +674,26 @@ public final class Launcher extends JFrame {
         selectMapPath(fc.getSelectedFile().toPath().toAbsolutePath());
     }
 
-    /** põe o caminho no combo (sem duplicar) e mostra o mapa */
+    /** seleciona o mapa na lista (adicionando se vier de fora) e mostra */
     private void selectMapPath(Path f) {
-        loadingMaps = true;
-        boolean found = false;
-        for (int i = 0; i < mapFiles.getItemCount(); i++) {
-            if (mapFiles.getItemAt(i).equals(f)) {
-                found = true;
+        f = f.toAbsolutePath();
+        int idx = -1;
+        for (int i = 0; i < mapModel.rows.size(); i++) {
+            if (mapModel.rows.get(i).path.equals(f)) {
+                idx = i;
                 break;
             }
         }
-        if (!found) mapFiles.addItem(f);
-        mapFiles.setSelectedItem(f);
+        if (idx < 0) {
+            Path out = s.workDir().resolve("out");
+            mapModel.rows.add(entryFor(f, out));
+            mapModel.fireTableDataChanged();
+            idx = mapModel.rows.size() - 1;
+        }
+        int view = mapTable.convertRowIndexToView(idx);
+        loadingMaps = true;
+        mapTable.setRowSelectionInterval(view, view);
+        mapTable.scrollRectToVisible(mapTable.getCellRect(view, 0, true));
         loadingMaps = false;
         loadMapFile(f);
     }
@@ -878,6 +946,55 @@ public final class Launcher extends JFrame {
         BufferedImage img = ImageIO.read(f.toFile());
         if (img == null) throw new IOException("formato de imagem não reconhecido");
         return img;
+    }
+
+    /** uma linha da lista de mapas */
+    private static final class MapEntry {
+        final Path path;
+        final String world;
+        final String kind;
+        final String date;
+        final long size;
+
+        MapEntry(Path path, String world, String kind, String date, long size) {
+            this.path = path;
+            this.world = world;
+            this.kind = kind;
+            this.date = date;
+            this.size = size;
+        }
+    }
+
+    /** tabela somente-leitura: mundo, tipo, data e tamanho */
+    private static final class MapTableModel extends AbstractTableModel {
+        private static final String[] COLS = {"Mundo", "Mapa", "Data", "MB"};
+        final List<MapEntry> rows = new ArrayList<>();
+
+        @Override
+        public int getRowCount() {
+            return rows.size();
+        }
+
+        @Override
+        public int getColumnCount() {
+            return COLS.length;
+        }
+
+        @Override
+        public String getColumnName(int c) {
+            return COLS[c];
+        }
+
+        @Override
+        public Object getValueAt(int r, int c) {
+            MapEntry e = rows.get(r);
+            return switch (c) {
+                case 0 -> e.world;
+                case 1 -> e.kind;
+                case 2 -> e.date;
+                default -> e.size / (1024 * 1024);
+            };
+        }
     }
 
     /** lê PPM binário (P6), o formato que o motor grava nos mapas */

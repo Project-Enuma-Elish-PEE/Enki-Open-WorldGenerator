@@ -5,6 +5,8 @@ launcher em Java para testar o Enki. Nasceu como o `worldgen` do Temenanki e hoj
 é um projeto próprio.
 Sem assets: heightmap, água e cores saem só de matemática (hash/Perlin).
 
+Versão estável: **1.0.0**.
+
 Mundo padrão: **disco de terra de ~28,96 km de lado**, 1500² células de geração
 (~19 m/célula). A malha 3D é feita em **chunks com LOD**, só dos trechos que a
 câmera enxerga.
@@ -47,7 +49,11 @@ Opções:
 | `--eye x,y,z --target x,y,z` | — | câmera do `shot` |
 | `--set chave=valor` | — | sobrescreve qualquer ajuste fino (repetível); `enki params` lista todos |
 
-Conversão dos mapas: `magick out/_relevo.ppm out/_relevo.png`.
+Cada mundo grava os mapas na própria pasta, com um `info.txt` dos parâmetros:
+`out/<mundo>/{biomas,relevo,agua}.ppm`. A pasta leva o mesmo nome do `.bin` no
+cache (`world_s<seed>_n<grade>_d<gotas>_r<rios>_<hash>`), então dá para casar
+mapa e mundo pelo nome; a data de cada arquivo aparece no launcher.
+Conversão: `magick out/<mundo>/relevo.ppm out/<mundo>/relevo.png`.
 
 Variáveis de ambiente:
 

@@ -5,6 +5,7 @@ mod terrain;
 use render::{Camera, Renderer};
 use std::collections::HashSet;
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -219,7 +220,7 @@ fn main() {
 
     match o.cmd.as_str() {
         "gen" => {} // só gera/atualiza o cache
-        "map" => dump_maps(&world, &o.out),
+        "map" => dump_maps(&world, &o),
         "shot" => shot(world, &o),
         "run" => run(world, &o),
         other => eprintln!("comandos: gen | map | shot | run | params  (recebi {other})"),
@@ -235,13 +236,36 @@ fn tuning_params() {
 }
 
 // ---------------------------------------------------------------- mapas 2D
-fn dump_maps(w: &terrain::World, out: &str) {
+fn dump_maps(w: &terrain::World, o: &Opts) {
     let n = w.n;
+    // uma pasta por mundo: os mapas não se misturam nem se sobrescrevem entre
+    // mundos diferentes, e o nome da pasta identifica o mundo
+    let id = match &o.world_file {
+        Some(f) => Path::new(f)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "mundo".into()),
+        None => Path::new(&persist::path_for(&o.cache, &o.p))
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "mundo".into()),
+    };
+    let out = format!("{}/{}", o.out.trim_end_matches('/'), id);
+    std::fs::create_dir_all(&out).unwrap();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let info = format!(
+        "mundo: {id}\nseed: {}\ngrade: {}\ntamanho: {:.0} m\nmar: {:.0} m\ntemperatura: {:.1} °C\nforma: {}\ncelula: {:.2} m\ngerado_unix: {stamp}\n",
+        o.p.seed, o.p.n, o.p.world, o.p.sea, o.p.temp, o.p.shape.name(), w.cell_size()
+    );
+    std::fs::write(format!("{out}/info.txt"), info).unwrap();
     let mut color = Vec::with_capacity(n * n * 3);
     for c in &w.color {
         color.extend_from_slice(c);
     }
-    write_ppm(&format!("{out}_biomas.ppm"), n, n, &color).unwrap();
+    write_ppm(&format!("{out}/biomas.ppm"), n, n, &color).unwrap();
 
     let mut relief = Vec::with_capacity(n * n * 3);
     let lx = -0.55f32;
@@ -258,7 +282,7 @@ fn dump_maps(w: &terrain::World, out: &str) {
             relief.push((c[2] as f32 * shade).clamp(0.0, 255.0) as u8);
         }
     }
-    write_ppm(&format!("{out}_relevo.ppm"), n, n, &relief).unwrap();
+    write_ppm(&format!("{out}/relevo.ppm"), n, n, &relief).unwrap();
 
     let (mut hmin, mut hmax) = (f32::MAX, f32::MIN);
     for k in 0..n * n {
@@ -276,7 +300,7 @@ fn dump_maps(w: &terrain::World, out: &str) {
             mask.extend_from_slice(&[v, v, v]);
         }
     }
-    write_ppm(&format!("{out}_agua.ppm"), n, n, &mask).unwrap();
+    write_ppm(&format!("{out}/agua.ppm"), n, n, &mask).unwrap();
     {
         let mut hs: Vec<f32> = w.height.clone();
         hs.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -299,7 +323,7 @@ fn dump_maps(w: &terrain::World, out: &str) {
         }
     }
     eprintln!("[stats] inclinação máx {mx:.1} m/m · células >3 m/m: {cnt}");
-    eprintln!("[enki] mapas em {out}_{{biomas,relevo,agua}}.ppm");
+    eprintln!("[enki] mapas em {out}/{{biomas,relevo,agua}}.ppm");
 }
 
 // ---------------------------------------------------------------- gpu comum
