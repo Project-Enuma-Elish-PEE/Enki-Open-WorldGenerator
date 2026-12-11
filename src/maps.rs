@@ -113,7 +113,7 @@ pub fn dump_maps(
     // props (vegetação/animais) da mesma seed: texto com o modelo de cada
     // espécie + um mapa 2D com os marcadores, para conferir a olho
     let t0 = std::time::Instant::now();
-    let props = scatter::scatter(w, p, 2);
+    let props = scatter::scatter(w, p);
     let mut ids: Vec<u16> = props.iter().map(|q| q.species).collect();
     ids.sort_unstable();
     ids.dedup();

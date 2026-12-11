@@ -98,6 +98,14 @@ pub struct Tuning {
     pub h_gain_warp: f32,
     pub h_gain_detail: f32,
     pub h_gain_hill: f32,
+    /// células entre amostras de natureza/animais
+    pub scatter_stride: usize,
+    /// densidade base de vegetação por amostra
+    pub scatter_veg: f32,
+    /// densidade base de animais por amostra
+    pub scatter_animal: f32,
+    /// escala (m) das manchas de vegetação
+    pub scatter_grove: f32,
     pub disc_scale: f32,
     pub coast_wobble: f32,
     pub coast_in: f32,
@@ -165,6 +173,10 @@ impl Default for Tuning {
             h_gain_warp: 0.707,
             h_gain_detail: 0.732,
             h_gain_hill: 0.680,
+            scatter_stride: 2,
+            scatter_veg: 0.62,
+            scatter_animal: 0.045,
+            scatter_grove: 420.0,
             disc_scale: 0.97,
             coast_wobble: 0.05,
             coast_in: 0.93,
@@ -232,6 +244,10 @@ impl Tuning {
             "h_gain_warp" => self.h_gain_warp.to_string(),
             "h_gain_detail" => self.h_gain_detail.to_string(),
             "h_gain_hill" => self.h_gain_hill.to_string(),
+            "scatter_stride" => self.scatter_stride.to_string(),
+            "scatter_veg" => self.scatter_veg.to_string(),
+            "scatter_animal" => self.scatter_animal.to_string(),
+            "scatter_grove" => self.scatter_grove.to_string(),
             "disc_scale" => self.disc_scale.to_string(),
             "coast_wobble" => self.coast_wobble.to_string(),
             "coast_in" => self.coast_in.to_string(),
@@ -298,6 +314,10 @@ impl Tuning {
             "h_gain_warp" => self.h_gain_warp = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
             "h_gain_detail" => self.h_gain_detail = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
             "h_gain_hill" => self.h_gain_hill = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
+            "scatter_stride" => self.scatter_stride = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
+            "scatter_veg" => self.scatter_veg = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
+            "scatter_animal" => self.scatter_animal = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
+            "scatter_grove" => self.scatter_grove = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
             "disc_scale" => self.disc_scale = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
             "coast_wobble" => self.coast_wobble = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
             "coast_in" => self.coast_in = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
@@ -372,6 +392,10 @@ impl Tuning {
         h = fnv(h, &self.h_gain_warp.to_bits().to_le_bytes());
         h = fnv(h, &self.h_gain_detail.to_bits().to_le_bytes());
         h = fnv(h, &self.h_gain_hill.to_bits().to_le_bytes());
+        h = fnv(h, &(self.scatter_stride as u64).to_le_bytes());
+        h = fnv(h, &self.scatter_veg.to_bits().to_le_bytes());
+        h = fnv(h, &self.scatter_animal.to_bits().to_le_bytes());
+        h = fnv(h, &self.scatter_grove.to_bits().to_le_bytes());
         h = fnv(h, &self.disc_scale.to_bits().to_le_bytes());
         h = fnv(h, &self.coast_wobble.to_bits().to_le_bytes());
         h = fnv(h, &self.coast_in.to_bits().to_le_bytes());
@@ -436,6 +460,10 @@ static SPECS: &[Spec] = &[
     Spec { key: "h_gain_warp", group: "Relevo", kind: "f32" },
     Spec { key: "h_gain_detail", group: "Relevo", kind: "f32" },
     Spec { key: "h_gain_hill", group: "Relevo", kind: "f32" },
+    Spec { key: "scatter_stride", group: "Natureza", kind: "usize" },
+    Spec { key: "scatter_veg", group: "Natureza", kind: "f32" },
+    Spec { key: "scatter_animal", group: "Natureza", kind: "f32" },
+    Spec { key: "scatter_grove", group: "Natureza", kind: "f32" },
     Spec { key: "disc_scale", group: "Mundo", kind: "f32" },
     Spec { key: "coast_wobble", group: "Mundo", kind: "f32" },
     Spec { key: "coast_in", group: "Mundo", kind: "f32" },

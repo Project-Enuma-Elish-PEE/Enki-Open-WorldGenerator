@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use super::noise::{Fbm, Noise};
+use super::tuning::tun;
 use super::util::hash01;
 use super::{Params, World};
 
@@ -189,8 +190,9 @@ pub fn model_for(name: &str) -> Option<PathBuf> {
 
 /// Distribui props pelo mundo. `stride` = células entre amostras (2 = uma
 /// amostra a cada 2 células).
-pub fn scatter(w: &World, p: &Params, stride: usize) -> Vec<Prop> {
-    let stride = stride.max(1);
+pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
+    let stride = tun().scatter_stride.max(1);
+    let grove_scale = tun().scatter_grove.max(1.0);
     let noise = Noise::new(p.seed ^ 0x9a5c_31f7);
     let grove_f = Fbm { octaves: 3, lacunarity: 2.0, gain: 0.6 };
     let cs = w.cell_size() * stride as f32;
@@ -209,13 +211,13 @@ pub fn scatter(w: &World, p: &Params, stride: usize) -> Vec<Prop> {
             let slope = w.slope(i, j);
             let (x, z) = w.pos(i, j);
             // manchas de vegetação: bosques em vez de distribuição uniforme
-            let grove = 0.5 + 0.5 * noise.fbm(x / 420.0 + 11.0, z / 420.0 + 7.0, grove_f);
+            let grove = 0.5 + 0.5 * noise.fbm(x / grove_scale + 11.0, z / grove_scale + 7.0, grove_f);
             let wet = near_water(w, i, j);
             let t = w.temp[k];
             let hm = w.humid[k];
 
             // vegetação: mais densa no úmido (selva), rala no seco
-            let veg = 0.62 * grove * (0.55 + 0.75 * hm) * slope_mask(slope, 2.2);
+            let veg = tun().scatter_veg * grove * (0.55 + 0.75 * hm) * slope_mask(slope, 2.2);
             let r = hash01(k as u32 ^ seed);
             if r < veg {
                 if let Some(id) = pick(t, hm, h, slope, wet, false, k, seed) {
@@ -223,7 +225,7 @@ pub fn scatter(w: &World, p: &Params, stride: usize) -> Vec<Prop> {
                 }
             }
             // animais: raros e presos a chão utilizável
-            let ani = 0.045 * slope_mask(slope, 0.9) * (0.4 + 0.8 * grove);
+            let ani = tun().scatter_animal * slope_mask(slope, 0.9) * (0.4 + 0.8 * grove);
             let ra = hash01(k as u32 ^ seed ^ 0x85eb_ca6b);
             if ra < ani {
                 if let Some(id) = pick(t, hm, h, slope, wet, true, k, seed) {
