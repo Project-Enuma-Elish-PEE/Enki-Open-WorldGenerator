@@ -4,6 +4,8 @@
 //! O alvo `cdylib` exporta uma ABI C mínima (ver `native.rs`), consumida pelo
 //! Java via FFM (`java.lang.foreign`).
 
+#[cfg(feature = "render")]
+pub mod app;
 pub mod client;
 pub mod maps;
 pub mod native;

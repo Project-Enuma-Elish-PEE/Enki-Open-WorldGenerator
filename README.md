@@ -249,6 +249,45 @@ barra de status em vez de inundar o console.
 com a ABI C de `src/native.rs`, para embutir o gerador em outros programas
 (FFM/JNI ou qualquer linguagem com C ABI).
 
+## Android (`android/`)
+
+O app Android reaproveita o mesmo gerador e o mesmo render: o ponto de entrada
+é `enki::app::android_main` (em `src/app.rs`), empacotado na `cdylib`
+(`libenki.so`) e carregado por uma `NativeActivity` do winit. Não há fork do
+gerador nem do código de plantas.
+
+Estrutura:
+
+- `src/app.rs` - todo o app (desktop e Android); `mobile_opts()` gera um mundo
+  menor (256 células) em memória, sem cache em disco.
+- `android/` - projeto Gradle: `app/build.gradle.kts` roda `cargo ndk` e copia
+  `libenki.so` para `jniLibs/`; `AndroidManifest.xml` declara a `NativeActivity`
+  (`android.app.lib_name = enki`) e a permissão de Internet (cliente TCP).
+
+Pré-requisitos (uma vez):
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo install cargo-ndk
+# Android SDK + NDK, com ANDROID_NDK_HOME definido
+```
+
+Build:
+
+```bash
+cd android
+gradle wrapper            # só na primeira vez (gera o ./gradlew)
+./gradlew assembleDebug    # APK em app/build/outputs/apk/debug/
+```
+
+O `cargo ndk` compila **só a lib** (`--lib`): no Android não existe `main()`, e
+o binário do desktop não é construído para o alvo.
+
+Estado atual do scaffold: janela/surface, ciclo de vida da Activity e o render
+do mundo já entram pelo mesmo `App`; entrada por toque, conexão com o servidor
+Temenanki e otimização de geometria para celular (tufos instanciados) ainda
+faltam.
+
 ## Launcher (`launcher/`, Java 17+)
 
 Swing, sem dependências. Configura todas as opções acima, inicia o motor como

@@ -14,11 +14,16 @@ render = ["dep:winit"]
 
 [dependencies]
 wgpu = "31"
-winit = { version = "0.30", optional = true }
+winit = { version = "0.30", optional = true, features = ["android-native-activity"] }
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 # só o decoder de PNG, para carregar os skyboxes
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+# Android: logcat e o ciclo de vida da Activity (só compilam no alvo Android)
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.14"
+log = "0.4"
 
 [profile.release]
 opt-level = 3
