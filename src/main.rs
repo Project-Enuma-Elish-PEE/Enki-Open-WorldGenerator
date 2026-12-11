@@ -463,6 +463,8 @@ fn props_to_inst(w: &terrain::World, props: &[client::WireProp], origin: (f32, f
         .iter()
         .map(|q| {
             let (x, z) = (q.x - origin.0, q.z - origin.1);
+            // a altura vem do terreno local no ponto exato (o y do servidor é
+            // o da célula e pode flutuar em declive)
             render::PropInst {
                 species: q.species,
                 pos: [x, w.ground_at(x, z) - 0.15, z],

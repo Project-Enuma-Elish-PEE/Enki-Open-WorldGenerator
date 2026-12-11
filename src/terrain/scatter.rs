@@ -342,12 +342,10 @@ fn water_distance(w: &World) -> Vec<f32> {
 /// Distância mínima (m) entre dois props do mesmo tipo (Poisson disk).
 fn min_dist(kind: Kind) -> f32 {
     match kind {
-        Kind::Tree => 3.0,
-        Kind::Bush => 1.5,
-        Kind::Grass => 1.0,
-        Kind::Rock => 3.0,
-        // animais precisam de território; a vegetação já é espaçada pela
-        // grade de amostragem + espiral de Fibonacci
+        Kind::Tree => 12.0,
+        Kind::Bush => 4.0,
+        Kind::Grass => 1.5,
+        Kind::Rock => 4.0,
         Kind::Animal => 25.0,
     }
 }
@@ -434,18 +432,14 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
     let mut spacing = Spacing::new(w.world);
     let layers = [
         Layer { canopy: true, dens: 1.0, radius: 1.35 },
-        Layer { canopy: false, dens: 1.0, radius: 1.0 },
+        Layer { canopy: false, dens: 1.25, radius: 0.75 },
     ];
     for layer in layers {
         let bands = candidate_bands(
             w, &wdist, &noise, grove_f, grove_scale, stride, cs, seed, layer, &shade, gsz,
         );
         for (q, fit) in bands {
-            // a vegetação já é espaçada pela grade + Fibonacci; animais têm
-            // território próprio
-            if species_kind(q.species) == Kind::Animal
-                && !spacing.ok(q.x, q.z, Kind::Animal, fit, 1.0)
-            {
+            if !spacing.ok(q.x, q.z, species_kind(q.species), fit, layer.radius) {
                 continue;
             }
             out.push(q);
