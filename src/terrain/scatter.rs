@@ -149,7 +149,7 @@ fn ext_rank(ext: &str) -> u8 {
     }
 }
 
-fn walk(dir: &Path, out: &mut HashMap<String, (u8, PathBuf)>) {
+fn walk(dir: &Path, out: &mut HashMap<String, Vec<(u8, PathBuf)>>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
@@ -164,28 +164,35 @@ fn walk(dir: &Path, out: &mut HashMap<String, (u8, PathBuf)>) {
             continue;
         }
         let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        let key = base_name(stem).to_string();
-        match out.get(&key) {
-            Some((r, _)) if *r >= rank => {}
-            _ => {
-                out.insert(key, (rank, p));
-            }
-        }
+        out.entry(base_name(stem).to_string()).or_default().push((rank, p));
     }
 }
 
-fn models() -> &'static HashMap<String, PathBuf> {
-    static M: OnceLock<HashMap<String, PathBuf>> = OnceLock::new();
+fn models() -> &'static HashMap<String, Vec<PathBuf>> {
+    static M: OnceLock<HashMap<String, Vec<PathBuf>>> = OnceLock::new();
     M.get_or_init(|| {
-        let mut raw: HashMap<String, (u8, PathBuf)> = HashMap::new();
+        let mut raw: HashMap<String, Vec<(u8, PathBuf)>> = HashMap::new();
         walk(&assets_root(), &mut raw);
-        raw.into_iter().map(|(k, (_, p))| (k, p)).collect()
+        raw.into_iter()
+            .map(|(k, mut v)| {
+                // melhor formato primeiro (glTF > FBX > OBJ)
+                v.sort_by(|a, b| b.0.cmp(&a.0));
+                (k, v.into_iter().map(|(_, p)| p).collect())
+            })
+            .collect()
     })
 }
 
 /// Caminho do modelo de uma espécie (glTF > FBX > OBJ), se os assets existirem.
 pub fn model_for(name: &str) -> Option<PathBuf> {
-    models().get(name).cloned()
+    models().get(name).and_then(|v| v.first().cloned())
+}
+
+/// Modelo em OBJ (o formato que o render embutido lê), se existir.
+pub fn model_obj(name: &str) -> Option<PathBuf> {
+    models().get(name)?.iter().find(|p| {
+        p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("obj")).unwrap_or(false)
+    }).cloned()
 }
 
 /// Distribui props pelo mundo. `stride` = células entre amostras (2 = uma

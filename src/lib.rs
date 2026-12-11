@@ -7,6 +7,7 @@
 pub mod client;
 pub mod maps;
 pub mod native;
+pub mod obj;
 pub mod persist;
 #[cfg(feature = "render")]
 pub mod render;

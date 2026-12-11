@@ -1,4 +1,4 @@
-use enki::{client, maps, persist, render, terrain};
+use enki::{client, maps, obj, persist, render, terrain};
 use render::{Camera, Renderer};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -259,7 +259,7 @@ fn main() {
                 .as_ref()
                 .map(|st| region_origin(st, world.cell_size()))
                 .unwrap_or((0.0, 0.0));
-            let vis = props_to_vis(&world, &loaded.props, origin);
+            let vis = build_prop_mesh(&world, &loaded.props, origin);
             shot(world, &o, vis)
         }
         "run" => run(world, &o, loaded.stream, loaded.props),
@@ -321,11 +321,11 @@ fn overview_cam(world_size: f32, hmax: f32) -> Camera {
 /// procura, em anéis a partir do centro, um ponto seco, baixo e plano para nascer
 
 // ---------------------------------------------------------------- shot
-fn shot(world: Arc<terrain::World>, o: &Opts, props: Vec<render::PropVis>) {
+fn shot(world: Arc<terrain::World>, o: &Opts, props: (Vec<render::Tv>, Vec<u32>)) {
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut r = init_gpu(fmt, None);
-    eprintln!("[props] {} marcadores no shot", props.len());
-    r.set_props(&props);
+    eprintln!("[props] {} vértices no shot", props.0.len());
+    r.set_props_mesh(&props.0, &props.1);
     r.set_world(world.clone(), o.mesh, o.view);
 
     let (w, h) = (o.width, o.height);
@@ -451,30 +451,89 @@ struct App {
     /// pelo mundo e o centro não se move
     last_req: Option<(i32, i32)>,
     /// props já em coordenadas locais, para desenhar
-    props: Vec<render::PropVis>,
+    props: (Vec<render::Tv>, Vec<u32>),
 }
 
-/// converte props do mundo completo para o mundo local da região, assentando
-/// cada um na altura real do terreno no ponto (o jitter pode cair num declive)
-fn props_to_vis(w: &terrain::World, props: &[client::WireProp], origin: (f32, f32)) -> Vec<render::PropVis> {
-    use enki::terrain::scatter::{species_kind, Kind};
-    props
-        .iter()
-        .map(|q| {
-            let (x, z) = (q.x - origin.0, q.z - origin.1);
-            render::PropVis {
-            pos: [x, w.ground_at(x, z) - 0.4, z],
-            kind: match species_kind(q.species) {
-                Kind::Tree => 0,
-                Kind::Bush => 1,
-                Kind::Grass => 2,
-                Kind::Rock => 3,
-                Kind::Animal => 4,
-            },
-            scale: q.scale,
-            }
-        })
-        .collect()
+/// altura alvo (m) dos modelos por tipo de prop
+fn target_height(kind: enki::terrain::scatter::Kind) -> f32 {
+    use enki::terrain::scatter::Kind;
+    match kind {
+        Kind::Tree => 9.0,
+        Kind::Bush => 2.2,
+        Kind::Grass => 0.7,
+        Kind::Rock => 1.4,
+        Kind::Animal => 1.5,
+    }
+}
+
+/// cor do modelo por tipo (sRGB 0..1)
+fn kind_color(kind: enki::terrain::scatter::Kind) -> [f32; 3] {
+    use enki::terrain::scatter::Kind;
+    match kind {
+        Kind::Tree => [0.20, 0.38, 0.17],
+        Kind::Bush => [0.32, 0.42, 0.17],
+        Kind::Grass => [0.52, 0.58, 0.26],
+        Kind::Rock => [0.46, 0.45, 0.43],
+        Kind::Animal => [0.62, 0.40, 0.20],
+    }
+}
+
+/// carrega o modelo OBJ de uma espécie, se os assets estiverem por perto
+fn load_species(species: u16) -> Option<obj::Mesh> {
+    let name = enki::terrain::scatter::species_name(species);
+    let path = enki::terrain::scatter::model_obj(name)?;
+    match obj::load(&path) {
+        Ok(m) if !m.idx.is_empty() => Some(m),
+        Ok(_) => None,
+        Err(e) => {
+            eprintln!("[props] {name}: não consegui ler {} ({e})", path.display());
+            None
+        }
+    }
+}
+
+/// monta a malha dos props com os modelos reais (um por espécie), assentados
+/// na altura do terreno no ponto e escalados para a altura alvo do tipo
+fn build_prop_mesh(
+    w: &terrain::World,
+    props: &[client::WireProp],
+    origin: (f32, f32),
+) -> (Vec<render::Tv>, Vec<u32>) {
+    use enki::terrain::scatter::species_kind;
+    use std::collections::HashMap;
+    let mut cache: HashMap<u16, Option<obj::Mesh>> = HashMap::new();
+    let mut verts: Vec<render::Tv> = Vec::new();
+    let mut idx: Vec<u32> = Vec::new();
+    let mut missing = 0usize;
+    for q in props {
+        let (x, z) = (q.x - origin.0, q.z - origin.1);
+        let gy = w.ground_at(x, z) - 0.15;
+        let kind = species_kind(q.species);
+        let Some(m) = cache.entry(q.species).or_insert_with(|| load_species(q.species)) else {
+            missing += 1;
+            continue;
+        };
+        let s = q.scale * target_height(kind) / m.height();
+        let (ca, sa) = (q.rot.cos(), q.rot.sin());
+        let base = verts.len() as u32;
+        let (by, col) = (m.base_y(), kind_color(kind));
+        for (p, n) in m.pos.iter().zip(m.nrm.iter()) {
+            let (px, pz) = (p[0] * s, p[2] * s);
+            let (nx, nz) = (n[0], n[2]);
+            verts.push(render::Tv {
+                pos: [x + px * ca + pz * sa, gy + (p[1] - by) * s, z - px * sa + pz * ca],
+                nrm: [nx * ca + nz * sa, n[1], -nx * sa + nz * ca],
+                col,
+            });
+        }
+        for i in &m.idx {
+            idx.push(base + i);
+        }
+    }
+    if missing > 0 {
+        eprintln!("[props] {missing} props sem modelo OBJ (ficaram de fora)");
+    }
+    (verts, idx)
 }
 
 /// origem (canto noroeste em metros) da região em streaming
@@ -501,8 +560,8 @@ fn run(world: Arc<terrain::World>, o: &Opts, stream: Option<StreamInfo>, props: 
     }
 
     let origin = stream.as_ref().map(|st| region_origin(st, world.cell_size())).unwrap_or((0.0, 0.0));
-    let vis = props_to_vis(&world, &props, origin);
-    eprintln!("[props] {} marcadores no mundo local", vis.len());
+    let vis = build_prop_mesh(&world, &props, origin);
+    eprintln!("[props] {} vértices no mundo local", vis.0.len());
 
     let ev = EventLoop::new().expect("event loop");
     let mut app = App {
@@ -550,13 +609,13 @@ impl App {
                     self.world = Arc::new(f.world);
                     self.stream = Some(StreamInfo { center: info.center, span: info.span, ..st });
                     let origin = region_origin(self.stream.as_ref().unwrap(), self.world.cell_size());
-                    self.props = props_to_vis(&self.world, &f.props, origin);
-                    eprintln!("[props] {} marcadores no mundo local", self.props.len());
+                    self.props = build_prop_mesh(&self.world, &f.props, origin);
+                    eprintln!("[props] {} vértices no mundo local", self.props.0.len());
                     let view = self.current_view();
                     if let Some(g) = self.gpu.as_mut() {
                         // descarta a malha antiga; o render reconstrói sob demanda
                         g.set_world(self.world.clone(), self.mesh, view);
-                        g.set_props(&self.props);
+                        g.set_props_mesh(&self.props.0, &self.props.1);
                     }
                     self.pending = None;
                 }

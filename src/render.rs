@@ -42,14 +42,7 @@ pub struct Tv {
     pub col: [f32; 3],
 }
 
-/// Prop visível: posição local no mundo, tipo (cor/forma) e escala.
-#[derive(Clone, Copy)]
-pub struct PropVis {
-    pub pos: [f32; 3],
-    /// 0 árvore · 1 arbusto · 2 gramínea · 3 pedra · 4 animal
-    pub kind: u8,
-    pub scale: f32,
-}
+
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -641,16 +634,15 @@ impl Renderer {
         }
     }
 
-    /// Define os props desenhados (cones marcadores por tipo). Vazio limpa.
-    pub fn set_props(&mut self, list: &[PropVis]) {
-        if list.is_empty() {
+    /// Define a malha dos props (modelos já transformados). Vazio limpa.
+    pub fn set_props_mesh(&mut self, verts: &[Tv], idx: &[u32]) {
+        if idx.is_empty() {
             self.props = None;
             return;
         }
-        let (v, i) = prop_mesh(list);
-        let vb = self.make_buf("props-vb", bytemuck::cast_slice(&v), wgpu::BufferUsages::VERTEX);
-        let ib = self.make_buf("props-ib", bytemuck::cast_slice(&i), wgpu::BufferUsages::INDEX);
-        self.props = Some((vb, ib, i.len() as u32));
+        let vb = self.make_buf("props-vb", bytemuck::cast_slice(verts), wgpu::BufferUsages::VERTEX);
+        let ib = self.make_buf("props-ib", bytemuck::cast_slice(idx), wgpu::BufferUsages::INDEX);
+        self.props = Some((vb, ib, idx.len() as u32));
     }
 
     /// escolhe os chunks visíveis, constrói os que faltam (até `budget`) e monta a lista de desenho
@@ -816,56 +808,6 @@ impl Renderer {
         }
         self.queue.submit([enc.finish()]);
     }
-}
-
-/// Malha dos props: um cone por objeto, colorido por tipo (marcador simples
-/// até o cliente carregar os modelos reais de `assets/nature`).
-fn prop_mesh(list: &[PropVis]) -> (Vec<Tv>, Vec<u32>) {
-    const SIDES: usize = 6;
-    let mut v: Vec<Tv> = Vec::with_capacity(list.len() * (SIDES + 2));
-    let mut idx: Vec<u32> = Vec::with_capacity(list.len() * SIDES * 6);
-    for q in list {
-        let (h, r, col): (f32, f32, [f32; 3]) = match q.kind {
-            0 => (11.0, 3.4, [0.13, 0.38, 0.15]),
-            1 => (3.2, 1.9, [0.30, 0.42, 0.16]),
-            2 => (0.9, 0.8, [0.55, 0.60, 0.28]),
-            3 => (1.8, 2.2, [0.44, 0.44, 0.43]),
-            _ => (2.6, 1.6, [0.85, 0.46, 0.12]),
-        };
-        let sc = q.scale.clamp(0.5, 1.8);
-        let (h, r) = (h * sc, r * sc);
-        let [x, y, z] = q.pos;
-        let base = v.len() as u32;
-        v.push(Tv {
-            pos: [x, y + h, z],
-            nrm: [0.0, 1.0, 0.0],
-            col: [col[0] * 1.15, col[1] * 1.15, col[2] * 1.15],
-        });
-        for s in 0..SIDES {
-            let a = std::f32::consts::TAU * s as f32 / SIDES as f32;
-            let (sa, ca) = (a.sin(), a.cos());
-            let inv = 1.0 / (1.0 + (r / h) * (r / h)).sqrt();
-            v.push(Tv {
-                pos: [x + ca * r, y, z + sa * r],
-                nrm: [ca * inv, (r / h) * inv, sa * inv],
-                col,
-            });
-        }
-        let cbase = v.len() as u32;
-        v.push(Tv {
-            pos: [x, y, z],
-            nrm: [0.0, -1.0, 0.0],
-            col: [col[0] * 0.55, col[1] * 0.55, col[2] * 0.55],
-        });
-        for s in 0..SIDES {
-            let s1 = (s + 1) % SIDES;
-            let a0 = base + 1 + s as u32;
-            let a1 = base + 1 + s1 as u32;
-            idx.extend_from_slice(&[base, a1, a0]); // lateral, CCW visto de fora
-            idx.extend_from_slice(&[cbase, a0, a1]); // base, normal para baixo
-        }
-    }
-    (v, idx)
 }
 
 /// Carrega o panorama do céu (equiretangular). Se falhar, devolve uma textura
