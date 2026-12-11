@@ -304,7 +304,8 @@ fn dump_maps(w: &terrain::World, o: &Opts) {
     {
         let mut hs: Vec<f32> = w.height.clone();
         hs.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let q = |p: f32| hs[((hs.len() - 1) as f32 * p) as usize];
+        // índice em f64: com 8000² o f32 não representa len-1 exato e estourava
+        let q = |p: f32| hs[(((hs.len() - 1) as f64 * p as f64) as usize).min(hs.len() - 1)];
         let water = (0..n * n).filter(|&k| w.water[k] > w.height[k] + 0.05).count() as f32 / (n * n) as f32;
         eprintln!(
             "[stats] h p1={:.0} p10={:.0} p50={:.0} p90={:.0} p99={:.0} max={:.0} · água {:.1}%",
