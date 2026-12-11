@@ -298,13 +298,19 @@ pub fn grow(a: &Archetype, temp01: f32, humid: f32, stage: f32, light: f32, age:
     let mut rng = Rng(seed | 1);
     // tronco principal: da base até o início da copa
     let trunk_r = (d * 0.5).max(0.06);
-    let segs = 4;
+    // entrenó primário: mais segmentos, mais afilamento e sapopema com a idade
+    let segs = (3 + (age / 22.0) as usize).clamp(3, 12);
+    let taper = (0.30 + 0.020 * age).clamp(0.30, 0.72);
     let mut prev = [0.0f32, 0.0, 0.0];
     for k in 1..=segs {
         let f = k as f32 / segs as f32;
-        let tort = a.tort.to_radians() * rng.range(-1.0, 1.0);
-        let p = [tort.cos() * f * 0.6, hb * f, tort.sin() * f * 0.6];
-        tube(&mut out.mesh, prev, p, trunk_r * (1.0 - 0.25 * f), trunk_r * (1.0 - 0.30 * f), 6);
+        let tort = a.tort.to_radians() * rng.range(-1.0, 1.0) * (0.6 + age / 120.0);
+        let p = [tort.cos() * f * 0.8, hb * f, tort.sin() * f * 0.8];
+        let r0 = trunk_r * (1.0 - taper * (k - 1) as f32 / segs as f32);
+        let r1 = trunk_r * (1.0 - taper * f);
+        // base alargada (sapopema) nos primeiros metros de árvores adultas
+        let flare = if k == 1 { 1.0 + (age / 130.0).clamp(0.0, 0.45) } else { 1.0 };
+        tube(&mut out.mesh, prev, p, r0 * flare, r1, 6);
         prev = p;
     }
 
