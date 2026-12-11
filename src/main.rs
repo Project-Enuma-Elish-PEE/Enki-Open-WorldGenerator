@@ -454,18 +454,6 @@ struct App {
     props: (Vec<render::Tv>, Vec<u32>),
 }
 
-/// altura alvo (m) dos modelos por tipo de prop
-fn target_height(kind: enki::terrain::scatter::Kind) -> f32 {
-    use enki::terrain::scatter::Kind;
-    match kind {
-        Kind::Tree => 32.0, // 3,5x a altura antiga (9 m)
-        Kind::Bush => 7.0,
-        Kind::Grass => 2.0,
-        Kind::Rock => 4.5,
-        Kind::Animal => 3.0,
-    }
-}
-
 /// cor do modelo por tipo (sRGB 0..1)
 fn kind_color(kind: enki::terrain::scatter::Kind) -> [f32; 3] {
     use enki::terrain::scatter::Kind;
@@ -513,7 +501,10 @@ fn build_prop_mesh(
             missing += 1;
             continue;
         };
-        let s = q.scale * target_height(kind) / m.height();
+        // altura real da espécie (m), com variação por indivíduo e o multiplicador global
+        let real = enki::terrain::scatter::species_height(q.species)
+            * enki::terrain::tuning::tun().scatter_size;
+        let s = q.scale * real / m.height();
         let (ca, sa) = (q.rot.cos(), q.rot.sin());
         let base = verts.len() as u32;
         // variação de tom por espécie: árvores de biomas diferentes não ficam

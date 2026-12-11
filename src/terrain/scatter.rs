@@ -1,16 +1,19 @@
 //! Distribuição determinística de vegetação e animais pelo mundo.
 //!
-//! Cada célula amostrada (a cada `stride` células) decide, por hash,
-//! se recebe um prop. A espécie sai de uma roleta ponderada por:
-//! - preferência de temperatura e umidade (as mesmas do bioma, já com altitude);
-//! - altitude máxima e inclinação máxima;
-//! - proximidade de água (para espécies de margem);
-//! - agrupamento em manchas (fBm de baixa frequência), que dá bosques em vez
-//!   de árvores uniformemente espalhadas.
+//! Nada aqui pergunta "qual é o bioma?": cada espécie só declara o que precisa
+//! (faixas de temperatura, umidade, altitude, inclinação máxima e densidade
+//! base) e a "aptidão" de uma célula para ela é o produto dessas tolerâncias.
+//! O bioma é consequência.
 //!
-//! Tudo é função da seed e do mundo: mesma seed, mesmo resultado, em qualquer
-//! backend. Nada é armazenado no `.bin`; os props podem ser recalculados por
-//! chunk quando o servidor precisar.
+//! Em cima disso:
+//! - um fBm de baixa frequência vira máscara de densidade (floresta fechada nas
+//!   manchas altas, clareiras nas baixas), em vez de sorteio uniforme;
+//! - Poisson disk: dois props do mesmo tipo nunca nascem mais perto que a
+//!   distância mínima, então nada fica grudado;
+//! - nada nasce no mar, em rio/lago ou em célula d'água.
+//!
+//! Tudo é função da seed e do mundo: mesma seed, mesmo resultado. Nada é
+//! armazenado no `.bin`; o servidor recalcula por área quando precisa.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -34,7 +37,7 @@ pub struct Prop {
     pub rot: f32,
 }
 
-/// Tipo do prop: muda a densidade e o espaçamento.
+/// Tipo do prop: muda a densidade, o espaçamento mínimo e a cor do marcador.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Tree,
@@ -44,7 +47,7 @@ pub enum Kind {
     Animal,
 }
 
-/// Uma espécie jogável, com os nomes dos modelos do pacote de assets.
+/// Uma espécie e o que ela precisa para crescer.
 pub struct Species {
     pub name: &'static str,
     pub kind: Kind,
@@ -52,67 +55,72 @@ pub struct Species {
     pub t: (f32, f32),
     /// faixa ideal de umidade (0..1)
     pub h: (f32, f32),
-    /// altitude máxima (m); acima disso só a curva de transição
-    pub alt: f32,
+    /// faixa de altitude acima do mar (m)
+    pub alt: (f32, f32),
     /// inclinação máxima (m/m)
     pub slope: f32,
     /// só nas margens de rio/lago
     pub wet: bool,
-    /// peso relativo dentro do tipo
+    /// densidade base relativa dentro do tipo
     pub weight: f32,
+    /// altura média real da espécie (m): o modelo é escalado por ela
+    pub real_h: f32,
 }
 
+#[allow(clippy::too_many_arguments)]
 const fn sp(
     name: &'static str,
     kind: Kind,
     t: (f32, f32),
     h: (f32, f32),
-    alt: f32,
+    alt: (f32, f32),
     slope: f32,
     wet: bool,
     weight: f32,
+    real_h: f32,
 ) -> Species {
-    Species { name, kind, t, h, alt, slope, wet, weight }
+    Species { name, kind, t, h, alt, slope, wet, weight, real_h }
 }
 
-/// Catálogo de espécies: nomes iguais aos modelos de `assets/nature/`.
+/// Catálogo de espécies: nomes iguais aos modelos de `assets/nature/` e
+/// `real_h` = altura média da espécie de verdade (m).
 pub static SPECIES: &[Species] = &[
     // ---- árvores
-    sp("PineTree_Snow", Kind::Tree, (0.00, 0.28), (0.30, 1.00), 2600.0, 1.8, false, 1.4),
-    sp("BirchTree_Snow", Kind::Tree, (0.00, 0.30), (0.30, 0.90), 2400.0, 1.6, false, 0.9),
-    sp("BirchTree", Kind::Tree, (0.26, 0.55), (0.30, 0.78), 1900.0, 1.5, false, 1.1),
-    sp("BirchTree_Autumn", Kind::Tree, (0.34, 0.58), (0.28, 0.65), 1600.0, 1.4, false, 0.5),
-    sp("CommonTree", Kind::Tree, (0.36, 0.66), (0.38, 0.80), 1800.0, 1.4, false, 1.2),
-    sp("PalmTree", Kind::Tree, (0.70, 1.00), (0.52, 1.00), 900.0, 1.0, false, 1.3),
-    sp("Willow", Kind::Tree, (0.32, 0.80), (0.48, 1.00), 1400.0, 0.8, true, 1.2),
+    sp("PineTree_Snow", Kind::Tree, (0.00, 0.30), (0.35, 0.90), (800.0, 3200.0), 1.4, false, 1.2, 22.0),
+    sp("BirchTree_Snow", Kind::Tree, (0.00, 0.28), (0.30, 0.85), (600.0, 2600.0), 1.2, false, 0.8, 14.0),
+    sp("BirchTree", Kind::Tree, (0.28, 0.58), (0.35, 0.80), (0.0, 1800.0), 1.2, false, 1.0, 18.0),
+    sp("BirchTree_Autumn", Kind::Tree, (0.30, 0.55), (0.25, 0.60), (0.0, 1500.0), 1.2, false, 0.4, 16.0),
+    sp("CommonTree", Kind::Tree, (0.36, 0.66), (0.38, 0.80), (0.0, 1700.0), 1.1, false, 1.1, 15.0),
+    sp("PalmTree", Kind::Tree, (0.70, 1.00), (0.55, 1.00), (0.0, 700.0), 0.9, false, 1.2, 12.0),
+    sp("Willow", Kind::Tree, (0.30, 0.85), (0.50, 1.00), (0.0, 1300.0), 0.7, true, 1.0, 12.0),
     // ---- arbustos e vegetação rasteira
-    sp("Bush", Kind::Bush, (0.28, 0.95), (0.30, 0.95), 2600.0, 1.8, false, 0.8),
-    sp("Bush_Snow", Kind::Bush, (0.00, 0.30), (0.25, 0.90), 2600.0, 1.6, false, 0.7),
-    sp("BushBerries", Kind::Bush, (0.34, 0.78), (0.38, 0.92), 2000.0, 1.4, false, 0.5),
-    sp("Plant", Kind::Bush, (0.72, 1.00), (0.55, 1.00), 1200.0, 1.2, false, 0.8),
-    sp("Cactus", Kind::Bush, (0.65, 1.00), (0.00, 0.40), 1400.0, 1.2, false, 1.2),
-    sp("Lilypad", Kind::Grass, (0.45, 1.00), (0.50, 1.00), 1200.0, 0.2, true, 0.6),
+    sp("Bush", Kind::Bush, (0.25, 0.95), (0.30, 0.95), (0.0, 2600.0), 1.6, false, 0.6, 1.5),
+    sp("Bush_Snow", Kind::Bush, (0.00, 0.28), (0.25, 0.85), (600.0, 2800.0), 1.4, false, 0.5, 1.2),
+    sp("BushBerries", Kind::Bush, (0.32, 0.75), (0.40, 0.90), (0.0, 1900.0), 1.2, false, 0.4, 1.2),
+    sp("Plant", Kind::Bush, (0.70, 1.00), (0.60, 1.00), (0.0, 1100.0), 1.0, false, 0.6, 0.8),
+    sp("Cactus", Kind::Bush, (0.62, 1.00), (0.00, 0.35), (0.0, 900.0), 0.9, false, 0.8, 2.5),
+    sp("Lilypad", Kind::Grass, (0.45, 1.00), (0.60, 1.00), (0.0, 1000.0), 0.1, true, 0.4, 0.1),
     // ---- gramíneas e flores
-    sp("Grass", Kind::Grass, (0.18, 0.95), (0.20, 0.85), 3000.0, 2.0, false, 0.9),
-    sp("Flowers", Kind::Grass, (0.28, 0.82), (0.32, 0.85), 2200.0, 1.8, false, 0.6),
-    sp("Wheat", Kind::Grass, (0.32, 0.70), (0.22, 0.58), 900.0, 0.8, false, 0.3),
-    sp("Corn", Kind::Grass, (0.48, 0.82), (0.32, 0.70), 900.0, 0.8, false, 0.2),
+    sp("Grass", Kind::Grass, (0.15, 0.95), (0.20, 0.85), (0.0, 3000.0), 1.8, false, 0.8, 0.4),
+    sp("Flowers", Kind::Grass, (0.25, 0.85), (0.30, 0.85), (0.0, 2200.0), 1.5, false, 0.5, 0.4),
+    sp("Wheat", Kind::Grass, (0.30, 0.70), (0.22, 0.55), (0.0, 900.0), 0.7, false, 0.3, 1.0),
+    sp("Corn", Kind::Grass, (0.48, 0.82), (0.32, 0.70), (0.0, 900.0), 0.7, false, 0.2, 2.0),
     // ---- pedras e troncos
-    sp("Rock", Kind::Rock, (0.00, 1.00), (0.00, 1.00), 4200.0, 3.0, false, 0.5),
-    sp("Rock_Moss", Kind::Rock, (0.28, 0.92), (0.35, 1.00), 3200.0, 2.6, false, 0.4),
-    sp("TreeStump", Kind::Rock, (0.30, 0.72), (0.35, 0.85), 1800.0, 1.2, false, 0.2),
-    // ---- animais (densidade própria, bem menor)
-    sp("Husky", Kind::Animal, (0.00, 0.28), (0.20, 0.85), 2600.0, 1.5, false, 0.6),
-    sp("Wolf", Kind::Animal, (0.00, 0.38), (0.28, 0.92), 2600.0, 1.8, false, 0.5),
-    sp("Fox", Kind::Animal, (0.18, 0.60), (0.12, 0.62), 2200.0, 1.4, false, 0.6),
-    sp("Stag", Kind::Animal, (0.28, 0.66), (0.35, 0.92), 2200.0, 1.6, false, 0.6),
-    sp("Deer", Kind::Animal, (0.28, 0.68), (0.32, 0.88), 2200.0, 1.6, false, 0.6),
-    sp("ShibaInu", Kind::Animal, (0.34, 0.72), (0.28, 0.82), 1800.0, 1.2, false, 0.3),
-    sp("Horse", Kind::Animal, (0.42, 0.82), (0.18, 0.62), 1600.0, 1.0, false, 0.5),
-    sp("Bull", Kind::Animal, (0.42, 0.82), (0.22, 0.68), 1600.0, 1.0, false, 0.4),
-    sp("Cow", Kind::Animal, (0.42, 0.82), (0.26, 0.72), 1600.0, 1.0, false, 0.4),
-    sp("Donkey", Kind::Animal, (0.50, 0.92), (0.04, 0.38), 1600.0, 1.2, false, 0.4),
-    sp("Alpaca", Kind::Animal, (0.10, 0.45), (0.18, 0.60), 3600.0, 2.4, false, 0.3),
+    sp("Rock", Kind::Rock, (0.00, 1.00), (0.00, 1.00), (0.0, 4200.0), 3.0, false, 0.5, 1.5),
+    sp("Rock_Moss", Kind::Rock, (0.25, 0.92), (0.35, 1.00), (0.0, 3200.0), 2.6, false, 0.4, 1.0),
+    sp("TreeStump", Kind::Rock, (0.30, 0.72), (0.35, 0.85), (0.0, 1800.0), 1.0, false, 0.15, 0.8),
+    // ---- animais
+    sp("Husky", Kind::Animal, (0.00, 0.26), (0.25, 0.85), (400.0, 2800.0), 1.4, false, 0.5, 0.6),
+    sp("Wolf", Kind::Animal, (0.00, 0.36), (0.30, 0.92), (300.0, 2600.0), 1.6, false, 0.4, 0.8),
+    sp("Fox", Kind::Animal, (0.16, 0.58), (0.15, 0.60), (0.0, 2200.0), 1.2, false, 0.5, 0.4),
+    sp("Stag", Kind::Animal, (0.26, 0.64), (0.35, 0.92), (0.0, 2200.0), 1.4, false, 0.5, 1.5),
+    sp("Deer", Kind::Animal, (0.26, 0.66), (0.30, 0.88), (0.0, 2200.0), 1.4, false, 0.5, 1.2),
+    sp("ShibaInu", Kind::Animal, (0.34, 0.72), (0.28, 0.82), (0.0, 1800.0), 1.0, false, 0.3, 0.4),
+    sp("Horse", Kind::Animal, (0.40, 0.82), (0.18, 0.62), (0.0, 1600.0), 0.8, false, 0.4, 1.6),
+    sp("Bull", Kind::Animal, (0.40, 0.82), (0.22, 0.68), (0.0, 1600.0), 0.8, false, 0.3, 1.5),
+    sp("Cow", Kind::Animal, (0.40, 0.82), (0.26, 0.72), (0.0, 1600.0), 0.8, false, 0.3, 1.4),
+    sp("Donkey", Kind::Animal, (0.50, 0.92), (0.04, 0.38), (0.0, 1600.0), 1.0, false, 0.3, 1.3),
+    sp("Alpaca", Kind::Animal, (0.10, 0.45), (0.18, 0.60), (1200.0, 3800.0), 2.0, false, 0.25, 1.2),
 ];
 
 /// Nome do modelo de uma espécie.
@@ -123,6 +131,11 @@ pub fn species_name(id: u16) -> &'static str {
 /// Tipo de uma espécie (cor do marcador no mapa, etc.).
 pub fn species_kind(id: u16) -> Kind {
     SPECIES.get(id as usize).map_or(Kind::Grass, |s| s.kind)
+}
+
+/// Altura média real da espécie (m).
+pub fn species_height(id: u16) -> f32 {
+    SPECIES.get(id as usize).map_or(9.0, |s| s.real_h)
 }
 
 // ------------------------------------------------------------------ modelos
@@ -195,8 +208,84 @@ pub fn model_obj(name: &str) -> Option<PathBuf> {
     }).cloned()
 }
 
-/// Distribui props pelo mundo. `stride` = células entre amostras (2 = uma
-/// amostra a cada 2 células).
+// ------------------------------------------------------------------ aptidão
+/// Peso de uma faixa (lo..hi) com transição suave de largura `e` fora dela.
+fn band(v: f32, lo: f32, hi: f32, e: f32) -> f32 {
+    let a = ((v - (lo - e)) / e).clamp(0.0, 1.0);
+    let b = (((hi + e) - v) / e).clamp(0.0, 1.0);
+    (a * a * (3.0 - 2.0 * a)) * (b * b * (3.0 - 2.0 * b))
+}
+
+/// Curva de tolerância a inclinação: 1 no plano, 0 acima de `max`.
+fn slope_mask(slope: f32, max: f32) -> f32 {
+    if max <= 0.0 {
+        return 0.0;
+    }
+    let t = (slope / max).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// Aptidão (0..1) de uma célula para uma espécie.
+fn suitability(s: &Species, t: f32, h: f32, alt: f32, slope: f32, wet: bool) -> f32 {
+    if s.wet && !wet {
+        return 0.0;
+    }
+    if slope > s.slope {
+        return 0.0;
+    }
+    band(t, s.t.0, s.t.1, 0.12)
+        * band(h, s.h.0, s.h.1, 0.12)
+        * band(alt, s.alt.0, s.alt.1, 350.0)
+        * slope_mask(slope, s.slope)
+}
+
+/// Distância mínima (m) entre dois props do mesmo tipo (Poisson disk).
+fn min_dist(kind: Kind) -> f32 {
+    match kind {
+        Kind::Tree => 15.0,
+        Kind::Bush => 6.0,
+        Kind::Grass => 3.0,
+        Kind::Rock => 8.0,
+        Kind::Animal => 40.0,
+    }
+}
+
+/// Grade espacial do Poisson disk: aceita um prop só se não houver outro do
+/// mesmo tipo perto demais. A ordem de chegada é determinística.
+struct Spacing {
+    cell: f32,
+    grid: HashMap<(i32, i32), Vec<(f32, f32, Kind)>>,
+}
+
+impl Spacing {
+    fn new() -> Self {
+        Self { cell: 48.0, grid: HashMap::new() }
+    }
+
+    fn ok(&mut self, x: f32, z: f32, kind: Kind) -> bool {
+        let d = min_dist(kind);
+        let r = (d / self.cell).ceil() as i32;
+        let (cx, cz) = ((x / self.cell).floor() as i32, (z / self.cell).floor() as i32);
+        for dz in -r..=r {
+            for dx in -r..=r {
+                if let Some(list) = self.grid.get(&(cx + dx, cz + dz)) {
+                    for &(px, pz, k) in list {
+                        if k == kind && (px - x) * (px - x) + (pz - z) * (pz - z) < d * d {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        self.grid.entry((cx, cz)).or_default().push((x, z, kind));
+        true
+    }
+}
+
+// ------------------------------------------------------------------ scatter
+/// Distribui props pelo mundo: uma amostra a cada `stride` células decide por
+/// hash se tenta algo, a máscara de fBm modula a densidade, a espécie sai por
+/// aptidão e o Poisson disk cuida do espaçamento.
 pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
     let stride = tun().scatter_stride.max(1);
     let grove_scale = tun().scatter_grove.max(1.0);
@@ -205,6 +294,7 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
     let cs = w.cell_size() * stride as f32;
     let seed = p.seed.wrapping_mul(0x9e37_79b1);
     let mut out = Vec::new();
+    let mut spacing = Spacing::new();
     let mut j = 0usize;
     while j < w.n {
         let mut i = 0usize;
@@ -220,6 +310,7 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
                 continue;
             }
             let h = w.height[k];
+            let alt = h - w.sea;
             let slope = w.slope(i, j);
             let (x, z) = w.pos(i, j);
             // manchas de vegetação: bosques em vez de distribuição uniforme
@@ -228,20 +319,28 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
             let t = w.temp[k];
             let hm = w.humid[k];
 
-            // vegetação: mais densa no úmido (selva), rala no seco
+            // vegetação: mais densa no úmido (selva), rala no seco; máscara fBm
             let veg = tun().scatter_veg * grove * (0.45 + 1.15 * hm) * slope_mask(slope, 2.2);
             let r = hash01(k as u32 ^ seed);
             if r < veg {
-                if let Some(id) = pick(t, hm, h, slope, wet, false, k, seed) {
-                    out.push(place(x, z, h, cs, id, k, seed));
+                if let Some(id) = pick(t, hm, alt, slope, wet, false, k, seed) {
+                    if let Some(q) = place(x, z, h, cs, id, k, seed) {
+                        if spacing.ok(q.x, q.z, species_kind(id)) {
+                            out.push(q);
+                        }
+                    }
                 }
             }
-            // animais: raros e presos a chão utilizável
+            // animais: raros, presos a chão utilizável
             let ani = tun().scatter_animal * slope_mask(slope, 0.9) * (0.4 + 0.8 * grove);
             let ra = hash01(k as u32 ^ seed ^ 0x85eb_ca6b);
             if ra < ani {
-                if let Some(id) = pick(t, hm, h, slope, wet, true, k, seed) {
-                    out.push(place(x, z, h, cs, id, k, seed));
+                if let Some(id) = pick(t, hm, alt, slope, wet, true, k, seed) {
+                    if let Some(q) = place(x, z, h, cs, id, k, seed) {
+                        if spacing.ok(q.x, q.z, species_kind(id)) {
+                            out.push(q);
+                        }
+                    }
                 }
             }
             i += stride;
@@ -251,37 +350,20 @@ pub fn scatter(w: &World, p: &Params) -> Vec<Prop> {
     out
 }
 
-fn place(x: f32, z: f32, h: f32, cs: f32, id: u16, k: usize, seed: u32) -> Prop {
+fn place(x: f32, z: f32, h: f32, cs: f32, id: u16, k: usize, seed: u32) -> Option<Prop> {
     let jx = hash01(k as u32 ^ seed.wrapping_mul(31) ^ 0x51ed_270b) - 0.5;
     let jz = hash01(k as u32 ^ seed.wrapping_mul(17) ^ 0x2f91_d4c3) - 0.5;
-    Prop {
+    Some(Prop {
         x: x + jx * cs,
         y: h,
         z: z + jz * cs,
         species: id,
         scale: 0.7 + 0.7 * hash01(k as u32 ^ seed ^ 0xa5a5_1f1f),
         rot: std::f32::consts::TAU * hash01(k as u32 ^ seed ^ 0x1656_67b1),
-    }
+    })
 }
 
-/// Curva de tolerância a inclinação: 1 no plano, 0 acima de `max`.
-fn slope_mask(slope: f32, max: f32) -> f32 {
-    if max <= 0.0 {
-        return 0.0;
-    }
-    let t = (slope / max).clamp(0.0, 1.0);
-    1.0 - t * t * (3.0 - 2.0 * t)
-}
-
-/// Peso de uma faixa (lo..hi) com transição suave fora dela.
-fn band(v: f32, lo: f32, hi: f32) -> f32 {
-    let e = 0.14;
-    let a = ((v - (lo - e)) / e).clamp(0.0, 1.0);
-    let b = (((hi + e) - v) / e).clamp(0.0, 1.0);
-    (a * a * (3.0 - 2.0 * a)) * (b * b * (3.0 - 2.0 * b))
-}
-
-/// Roleta determinística entre as espécies de uma categoria.
+/// Roleta determinística por aptidão entre as espécies de uma categoria.
 fn pick(t: f32, h: f32, alt: f32, slope: f32, wet: bool, animal: bool, k: usize, seed: u32) -> Option<u16> {
     let mut total = 0.0f32;
     let mut weights = [0.0f32; 64];
@@ -289,17 +371,7 @@ fn pick(t: f32, h: f32, alt: f32, slope: f32, wet: bool, animal: bool, k: usize,
         if (s.kind == Kind::Animal) != animal {
             continue;
         }
-        if s.wet && !wet {
-            continue;
-        }
-        if slope > s.slope || alt > s.alt + 400.0 {
-            continue;
-        }
-        let wgt = s.weight
-            * band(t, s.t.0, s.t.1)
-            * band(h, s.h.0, s.h.1)
-            * slope_mask(slope, s.slope)
-            * (1.0 - ((alt / (s.alt + 200.0)) - 1.0).max(0.0).min(1.0));
+        let wgt = s.weight * suitability(s, t, h, alt, slope, wet);
         weights[id] = wgt;
         total += wgt;
     }

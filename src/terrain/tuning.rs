@@ -106,6 +106,8 @@ pub struct Tuning {
     pub scatter_animal: f32,
     /// escala (m) das manchas de vegetação
     pub scatter_grove: f32,
+    /// multiplicador global do tamanho dos props (1 = altura real da espécie)
+    pub scatter_size: f32,
     pub disc_scale: f32,
     pub coast_wobble: f32,
     pub coast_in: f32,
@@ -177,6 +179,7 @@ impl Default for Tuning {
             scatter_veg: 0.95,
             scatter_animal: 0.045,
             scatter_grove: 420.0,
+            scatter_size: 1.0,
             disc_scale: 0.97,
             coast_wobble: 0.05,
             coast_in: 0.93,
@@ -248,6 +251,7 @@ impl Tuning {
             "scatter_veg" => self.scatter_veg.to_string(),
             "scatter_animal" => self.scatter_animal.to_string(),
             "scatter_grove" => self.scatter_grove.to_string(),
+            "scatter_size" => self.scatter_size.to_string(),
             "disc_scale" => self.disc_scale.to_string(),
             "coast_wobble" => self.coast_wobble.to_string(),
             "coast_in" => self.coast_in.to_string(),
@@ -318,6 +322,7 @@ impl Tuning {
             "scatter_veg" => self.scatter_veg = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
             "scatter_animal" => self.scatter_animal = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
             "scatter_grove" => self.scatter_grove = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
+            "scatter_size" => self.scatter_size = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
             "disc_scale" => self.disc_scale = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
             "coast_wobble" => self.coast_wobble = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
             "coast_in" => self.coast_in = v.parse().map_err(|_| format!("{v} não é um número para {k}"))?,
@@ -396,6 +401,7 @@ impl Tuning {
         h = fnv(h, &self.scatter_veg.to_bits().to_le_bytes());
         h = fnv(h, &self.scatter_animal.to_bits().to_le_bytes());
         h = fnv(h, &self.scatter_grove.to_bits().to_le_bytes());
+        h = fnv(h, &self.scatter_size.to_bits().to_le_bytes());
         h = fnv(h, &self.disc_scale.to_bits().to_le_bytes());
         h = fnv(h, &self.coast_wobble.to_bits().to_le_bytes());
         h = fnv(h, &self.coast_in.to_bits().to_le_bytes());
@@ -464,6 +470,7 @@ static SPECS: &[Spec] = &[
     Spec { key: "scatter_veg", group: "Natureza", kind: "f32" },
     Spec { key: "scatter_animal", group: "Natureza", kind: "f32" },
     Spec { key: "scatter_grove", group: "Natureza", kind: "f32" },
+    Spec { key: "scatter_size", group: "Natureza", kind: "f32" },
     Spec { key: "disc_scale", group: "Mundo", kind: "f32" },
     Spec { key: "coast_wobble", group: "Mundo", kind: "f32" },
     Spec { key: "coast_in", group: "Mundo", kind: "f32" },
