@@ -18,6 +18,10 @@ final class Settings {
     long seed = 7;
     int size = 1500;
     double world = 28_960;
+    /** nível do mar em metros */
+    double sea = 0;
+    /** desvio de temperatura em °C */
+    double temp = 0;
     /** gotas de erosão; 0 = automático (0,125 por célula da grade) */
     int droplets = 0;
     /** multiplicador de densidade de rios: 1 = padrão, >1 = mais rios e afluentes */
@@ -30,6 +34,7 @@ final class Settings {
     int width = 1600;
     int height = 900;
     boolean walk = false;
+    boolean erode = true;
     boolean cache = true;
     /** tenta o compute da GPU no clima (conferido; cai no CPU se divergir) */
     boolean gpu = true;
@@ -51,6 +56,8 @@ final class Settings {
         s.seed = num(p, "seed", s.seed);
         s.size = (int) num(p, "size", s.size);
         s.world = dbl(p, "world", s.world);
+        s.sea = dbl(p, "sea", s.sea);
+        s.temp = dbl(p, "temp", s.temp);
         s.droplets = (int) num(p, "droplets", s.droplets);
         s.river = dbl(p, "river", s.river);
         s.mesh = (int) num(p, "mesh", s.mesh);
@@ -59,6 +66,7 @@ final class Settings {
         s.width = (int) num(p, "width", s.width);
         s.height = (int) num(p, "height", s.height);
         s.walk = Boolean.parseBoolean(p.getProperty("walk", String.valueOf(s.walk)));
+        s.erode = Boolean.parseBoolean(p.getProperty("erode", String.valueOf(s.erode)));
         s.cache = Boolean.parseBoolean(p.getProperty("cache", String.valueOf(s.cache)));
         s.gpu = Boolean.parseBoolean(p.getProperty("gpu", String.valueOf(s.gpu)));
         s.simd = p.getProperty("simd", s.simd);
@@ -74,6 +82,8 @@ final class Settings {
         p.setProperty("seed", String.valueOf(seed));
         p.setProperty("size", String.valueOf(size));
         p.setProperty("world", String.valueOf(world));
+        p.setProperty("sea", String.valueOf(sea));
+        p.setProperty("temp", String.valueOf(temp));
         p.setProperty("droplets", String.valueOf(droplets));
         p.setProperty("river", String.valueOf(river));
         p.setProperty("mesh", String.valueOf(mesh));
@@ -82,6 +92,7 @@ final class Settings {
         p.setProperty("width", String.valueOf(width));
         p.setProperty("height", String.valueOf(height));
         p.setProperty("walk", String.valueOf(walk));
+        p.setProperty("erode", String.valueOf(erode));
         p.setProperty("cache", String.valueOf(cache));
         p.setProperty("gpu", String.valueOf(gpu));
         p.setProperty("simd", simd);

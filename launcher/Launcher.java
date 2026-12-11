@@ -1,3 +1,4 @@
+import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
@@ -5,6 +6,7 @@ import javax.swing.event.DocumentListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.text.BadLocationException;
 import java.awt.*;
+import java.awt.datatransfer.DataFlavor;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -12,11 +14,14 @@ import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.ParseException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Stream;
 
@@ -26,19 +31,25 @@ import java.util.stream.Stream;
  *
  *   javac -d out *.java
  *   java -cp out Launcher
+ *
+ * A interface é toda em painéis divisíveis (arraste as divisórias), o console
+ * redimensiona junto, e dá para arrastar arquivos (.bin, .ppm, .png) para dentro
+ * da janela ou abrir o mapa numa janela separada.
  */
 public final class Launcher extends JFrame {
     private final Settings s = Settings.load();
     private final Engine engine = new ProcessEngine();
 
-    // ---- campos ----
-    private final JTextField binary = new JTextField(s.binary, 28);
-    private final JTextField cwd = new JTextField(s.cwd, 28);
-    private final JTextField worldFile = new JTextField(s.worldFile, 28);
+    // ---- campos de configuração ----
+    private final JTextField binary = new JTextField(s.binary, 24);
+    private final JTextField cwd = new JTextField(s.cwd, 24);
+    private final JTextField worldFile = new JTextField(s.worldFile, 24);
     private final JButton rndSeed = new JButton("Aleatória");
     private final JSpinner seed = spin(s.seed, 0L, 4_294_967_295L, 1L, "0");
     private final JSpinner size = spin(s.size, 128, 8192, 100, "0");
     private final JSpinner world = spin(s.world, 1000.0, 400_000.0, 1000.0, "0");
+    private final JSpinner sea = spin(s.sea, -500.0, 500.0, 10.0, "0");
+    private final JSpinner temp = spin(s.temp, -30.0, 30.0, 1.0, "0.0");
     private final JSpinner droplets = spin(s.droplets, 0, 20_000_000, 10_000, "0");
     private final JSpinner river = spin(s.river, 0.2, 8.0, 0.1, "0.0");
     private final JSpinner mesh = spin(s.mesh, 64, 8192, 64, "0");
@@ -47,26 +58,34 @@ public final class Launcher extends JFrame {
     private final JSpinner width = spin(s.width, 640, 7680, 80, "0");
     private final JSpinner height = spin(s.height, 360, 4320, 60, "0");
     private final JCheckBox walk = new JCheckBox("Começar andando no chão (F alterna voar/andar)", s.walk);
+    private final JCheckBox erode = new JCheckBox("Erosão hidráulica + talude", s.erode);
     private final JCheckBox cache = new JCheckBox("Usar cache do mundo em disco", s.cache);
     private final JCheckBox gpu = new JCheckBox("Tentar GPU no clima (conferido; cai no CPU se divergir)", s.gpu);
     private final JComboBox<String> simd = new JComboBox<>(new String[] {"auto", "avx2", "sse4.1", "neon", "scalar"});
-    private final JTextField cacheDir = new JTextField(s.cacheDir, 14);
+    private final JTextField cacheDir = new JTextField(s.cacheDir, 12);
 
     // ---- ações / saída ----
     private final JButton play = new JButton("Jogar");
-    private final JButton gen = new JButton("Só gerar mundo");
+    private final JButton gen = new JButton("Gerar mundo");
     private final JButton maps = new JButton("Gerar mapas 2D");
     private final JButton stop = new JButton("Parar");
-    private final JTextArea log = new JTextArea(9, 60);
+    private final JTextArea log = new JTextArea(12, 80);
+    private final JLabel status = new JLabel(" pronto");
+    private int logFont = 12;
 
-    // ---- abas ----
+    // ---- mapa / mundos ----
     private final DefaultListModel<Path> worlds = new DefaultListModel<>();
     private final JList<Path> worldList = new JList<>(worlds);
     private final MapView mapView = new MapView();
-    private final JComboBox<String> mapKind = new JComboBox<>(new String[] {"relevo", "biomas", "agua"});
+    private final MapView mapWindowView = new MapView();
+    private JFrame mapWindow;
+    private BufferedImage currentMap;
+    private final JComboBox<Path> mapFiles = new JComboBox<>();
+    private boolean loadingMaps;
+    private Path openedMap;
 
     private Launcher() {
-        super("Enki OWG — launcher");
+        super("Enki Launcher");
         simd.setSelectedItem(s.simd);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
@@ -77,41 +96,113 @@ public final class Launcher extends JFrame {
             }
         });
 
-        JTabbedPane tabs = new JTabbedPane();
-        tabs.addTab("Jogar", playTab());
-        tabs.addTab("Mundos", worldsTab());
-        tabs.addTab("Mapa", mapTab());
-
         log.setEditable(false);
-        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        JScrollPane logPane = new JScrollPane(log);
-        logPane.setBorder(BorderFactory.createTitledBorder("Saída do motor"));
+        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, logFont));
+
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.addTab("Mapa", mapTab());
+        tabs.addTab("Mundos", worldsTab());
+
+        JSplitPane lower = new JSplitPane(JSplitPane.VERTICAL_SPLIT, tabs, consolePanel());
+        lower.setResizeWeight(0.62);
+        lower.setDividerLocation(430);
+        JSplitPane main = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, settingsScroll(), lower);
+        main.setResizeWeight(0.30);
+        main.setDividerLocation(430);
 
         setLayout(new BorderLayout());
-        add(tabs, BorderLayout.CENTER);
-        add(logPane, BorderLayout.SOUTH);
+        add(toolbar(), BorderLayout.NORTH);
+        add(main, BorderLayout.CENTER);
+        add(statusBar(), BorderLayout.SOUTH);
+        dropFiles(getRootPane());
+
         setRunning(false);
         refreshWorlds();
+        refreshMapFiles(null);
         syncWorldFileMode();
-        pack();
+        setSize(1220, 820);
         setLocationRelativeTo(null);
     }
 
-    // ================================================================ abas
-    private JPanel playTab() {
+    // ================================================================ barras
+    private JToolBar toolbar() {
+        play.addActionListener(e -> start("run"));
+        gen.addActionListener(e -> start("gen"));
+        maps.addActionListener(e -> start("map"));
+        stop.addActionListener(e -> engine.stop());
+        play.setToolTipText("Abrir a janela 3D do mundo");
+        gen.setToolTipText("Só gerar o mundo e gravar no cache");
+        maps.setToolTipText("Gerar os mapas 2D (relevo, biomas, água) em out/");
+        stop.setToolTipText("Encerrar o processo do motor");
+
+        JToolBar tb = new JToolBar();
+        tb.setFloatable(false);
+        tb.setBorder(new EmptyBorder(6, 8, 6, 8));
+        tb.add(play);
+        tb.addSeparator(new Dimension(8, 0));
+        tb.add(gen);
+        tb.add(maps);
+        tb.addSeparator(new Dimension(8, 0));
+        tb.add(stop);
+        tb.add(Box.createHorizontalGlue());
+        JButton save = new JButton("Salvar config");
+        save.addActionListener(e -> {
+            collect();
+            s.save();
+            append("configurações salvas em launcher.properties");
+        });
+        tb.add(save);
+        return tb;
+    }
+
+    private JPanel statusBar() {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setBorder(new EmptyBorder(2, 8, 2, 8));
+        p.add(status, BorderLayout.WEST);
+        return p;
+    }
+
+    private JPanel consolePanel() {
+        JButton clear = new JButton("Limpar");
+        clear.addActionListener(e -> log.setText(""));
+        JButton bigger = new JButton("A+");
+        JButton smaller = new JButton("A−");
+        bigger.addActionListener(e -> setLogFont(logFont + 1));
+        smaller.addActionListener(e -> setLogFont(logFont - 1));
+        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        bar.add(new JLabel("Saída do motor"));
+        bar.add(Box.createHorizontalStrut(8));
+        bar.add(smaller);
+        bar.add(bigger);
+        bar.add(clear);
+        JPanel p = new JPanel(new BorderLayout());
+        JScrollPane sc = new JScrollPane(log);
+        p.add(bar, BorderLayout.NORTH);
+        p.add(sc, BorderLayout.CENTER);
+        return p;
+    }
+
+    private void setLogFont(int px) {
+        logFont = Math.max(8, Math.min(28, px));
+        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, logFont));
+        log.repaint();
+    }
+
+    // ================================================================ painéis
+    private JScrollPane settingsScroll() {
         JPanel p = new JPanel(new GridBagLayout());
-        p.setBorder(new EmptyBorder(10, 10, 10, 10));
+        p.setBorder(new EmptyBorder(8, 8, 8, 8));
         int y = 0;
-        y = section(p, "Motor", y);
-        y = row(p, "Executável", binaryRow(), y);
-        y = row(p, "Pasta de trabalho (cache/, out/)", cwd, y);
         y = section(p, "Mundo", y);
         y = row(p, "Arquivo .bin (vazio = auto)", worldFileRow(), y);
         y = row(p, "Seed", seedRow(), y);
         y = row(p, "Grade (células por lado)", size, y);
         y = row(p, "Tamanho do mundo (m)", world, y);
+        y = row(p, "Nível do mar (m)", sea, y);
         y = row(p, "Gotas de erosão (0 = auto)", droplets, y);
         y = row(p, "Densidade de rios (1 = padrão)", river, y);
+        y = section(p, "Clima", y);
+        y = row(p, "Temperatura (desvio °C)", temp, y);
         y = section(p, "Visualização", y);
         y = row(p, "Malha máxima (vértices)", mesh, y);
         y = row(p, "Distância de vista (m, 0 = auto)", view, y);
@@ -119,29 +210,58 @@ public final class Launcher extends JFrame {
         y = section(p, "Jogador", y);
         y = row(p, "Velocidade de caminhada (m/s)", speed, y);
         y = row(p, "", walk, y);
-        y = section(p, "Desempenho (opcional)", y);
+        y = section(p, "Desempenho", y);
         y = row(p, "SIMD do gerador (auto = detecta)", simd, y);
         y = row(p, "", gpu, y);
+        y = row(p, "", erode, y);
         y = section(p, "Cache", y);
         y = row(p, "", cache, y);
         y = row(p, "Pasta do cache", cacheDir, y);
+        y = section(p, "Motor", y);
+        y = row(p, "Executável", binaryRow(), y);
+        y = row(p, "Pasta de trabalho (cache/, out/)", cwd, y);
 
-        play.addActionListener(e -> start("run"));
-        gen.addActionListener(e -> start("gen"));
-        maps.addActionListener(e -> start("map"));
-        stop.addActionListener(e -> engine.stop());
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        buttons.add(stop);
-        buttons.add(maps);
-        buttons.add(gen);
-        buttons.add(play);
         GridBagConstraints c = new GridBagConstraints();
         c.gridx = 0;
         c.gridy = y;
-        c.gridwidth = 2;
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.insets = new Insets(14, 6, 0, 6);
-        p.add(buttons, c);
+        c.weighty = 1;
+        p.add(Box.createVerticalGlue(), c);
+
+        JScrollPane sc = new JScrollPane(p);
+        sc.setBorder(BorderFactory.createTitledBorder("Configurações"));
+        sc.getVerticalScrollBar().setUnitIncrement(18);
+        return sc;
+    }
+
+    private JPanel mapTab() {
+        JButton open = new JButton("Abrir…");
+        open.addActionListener(e -> openMapFile());
+        JButton reload = new JButton("Recarregar");
+        reload.addActionListener(e -> refreshMapFiles(openedMap));
+        JButton detach = new JButton("Janela");
+        detach.setToolTipText("Abrir o mapa numa janela separada (redimensionável)");
+        detach.addActionListener(e -> toggleMapWindow());
+
+        mapFiles.setPrototypeDisplayValue(Path.of("world_s0_n0000_d000000_r000_00000000_biomas.ppm"));
+        mapFiles.addActionListener(e -> {
+            if (loadingMaps) return;
+            Object it = mapFiles.getSelectedItem();
+            if (it instanceof Path f) loadMapFile(f);
+        });
+
+        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
+        bar.add(new JLabel("Mapa:"));
+        bar.add(mapFiles);
+        bar.add(open);
+        bar.add(reload);
+        bar.add(detach);
+
+        JPanel p = new JPanel(new BorderLayout());
+        p.add(bar, BorderLayout.NORTH);
+        p.add(mapView, BorderLayout.CENTER);
+        JLabel hint = new JLabel("  (arraste um .ppm/.png para cá, ou use \"Gerar mapas 2D\")");
+        hint.setForeground(Color.GRAY);
+        p.add(hint, BorderLayout.SOUTH);
         return p;
     }
 
@@ -153,7 +273,8 @@ public final class Launcher extends JFrame {
                 Path f = (Path) v;
                 try {
                     long mb = Files.size(f) / (1024 * 1024);
-                    setText(f.getFileName() + "   ·   " + mb + " MB   ·   " + Files.getLastModifiedTime(f).toString().replace('T', ' ').substring(0, 16));
+                    setText(f.getFileName() + "   ·   " + mb + " MB   ·   "
+                        + Files.getLastModifiedTime(f).toString().replace('T', ' ').substring(0, 16));
                 } catch (IOException e) {
                     setText(f.getFileName().toString());
                 }
@@ -179,23 +300,6 @@ public final class Launcher extends JFrame {
         JPanel p = new JPanel(new BorderLayout());
         p.add(new JScrollPane(worldList), BorderLayout.CENTER);
         p.add(bar, BorderLayout.SOUTH);
-        p.setPreferredSize(new Dimension(640, 220));
-        return p;
-    }
-
-    private JPanel mapTab() {
-        JButton load = new JButton("Recarregar");
-        load.addActionListener(e -> reloadMap());
-        mapKind.addActionListener(e -> reloadMap());
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
-        bar.add(new JLabel("Mapa:"));
-        bar.add(mapKind);
-        bar.add(load);
-        bar.add(new JLabel("(gere com \"Gerar mapas 2D\" na aba Jogar)"));
-        JPanel p = new JPanel(new BorderLayout());
-        p.add(bar, BorderLayout.NORTH);
-        p.add(mapView, BorderLayout.CENTER);
-        p.setPreferredSize(new Dimension(640, 420));
         return p;
     }
 
@@ -212,7 +316,7 @@ public final class Launcher extends JFrame {
                 () -> SwingUtilities.invokeLater(() -> {
                     setRunning(false);
                     refreshWorlds();
-                    if (cmd.equals("map")) reloadMap();
+                    if (cmd.equals("map")) refreshMapFiles(null);
                 }));
         } catch (IOException | RuntimeException e) {
             append("erro ao iniciar: " + e.getMessage());
@@ -226,6 +330,7 @@ public final class Launcher extends JFrame {
         gen.setEnabled(!r);
         maps.setEnabled(!r);
         stop.setEnabled(r);
+        status.setText(r ? " rodando…" : " pronto");
     }
 
     private void append(String line) {
@@ -248,6 +353,8 @@ public final class Launcher extends JFrame {
         s.seed = num(seed).longValue();
         s.size = num(size).intValue();
         s.world = num(world).doubleValue();
+        s.sea = num(sea).doubleValue();
+        s.temp = num(temp).doubleValue();
         s.droplets = num(droplets).intValue();
         s.river = num(river).doubleValue();
         s.mesh = num(mesh).intValue();
@@ -256,6 +363,7 @@ public final class Launcher extends JFrame {
         s.width = num(width).intValue();
         s.height = num(height).intValue();
         s.walk = walk.isSelected();
+        s.erode = erode.isSelected();
         s.cache = cache.isSelected();
         s.gpu = gpu.isSelected();
         Object sv = simd.getSelectedItem();
@@ -291,15 +399,140 @@ public final class Launcher extends JFrame {
         refreshWorlds();
     }
 
-    private void reloadMap() {
+    private void useSelectedWorld() {
+        Path f = worldList.getSelectedValue();
+        if (f == null) return;
+        worldFile.setText(f.toAbsolutePath().toString());
+        append("mundo escolhido: " + f.getFileName() + " (painel de configurações > Arquivo .bin)");
+    }
+
+    // ================================================================ mapa
+    /** lista os mapas de out/ (e o aberto à mão); seleciona `keep` se ainda existir */
+    private void refreshMapFiles(Path keep) {
         collect();
-        Path f = s.workDir().resolve("out").resolve("_" + mapKind.getSelectedItem() + ".ppm");
-        try {
-            mapView.setImage(readPpm(f));
-        } catch (IOException e) {
-            mapView.setImage(null);
-            append("mapa indisponível (" + f.getFileName() + "): rode \"Gerar mapas 2D\" antes.");
+        Path preferred = keep != null ? keep : openedMap;
+        loadingMaps = true;
+        mapFiles.removeAllItems();
+        List<Path> found = new ArrayList<>();
+        Path out = s.workDir().resolve("out");
+        for (String ext : new String[] {"ppm", "png"}) {
+            try (Stream<Path> st = Files.list(out)) {
+                st.filter(f -> f.getFileName().toString().toLowerCase(Locale.ROOT).endsWith("." + ext))
+                    .sorted()
+                    .forEach(found::add);
+            } catch (IOException ignored) {
+                // pasta out/ ainda não existe
+            }
         }
+        for (Path f : found) mapFiles.addItem(f);
+        if (preferred != null && !found.contains(preferred)) mapFiles.addItem(preferred);
+        loadingMaps = false;
+        if (preferred != null) {
+            mapFiles.setSelectedItem(preferred);
+            loadMapFile(preferred);
+        } else if (!found.isEmpty()) {
+            mapFiles.setSelectedIndex(0);
+            loadMapFile(found.get(0));
+        }
+    }
+
+    private void loadMapFile(Path f) {
+        try {
+            showMap(readImage(f));
+            openedMap = f;
+            status.setText(" mapa: " + f.getFileName());
+        } catch (IOException e) {
+            showMap(null);
+            append("mapa indisponível (" + f.getFileName() + "): " + e.getMessage());
+        }
+    }
+
+    private void showMap(BufferedImage img) {
+        currentMap = img;
+        mapView.setImage(img);
+        mapWindowView.setImage(img);
+    }
+
+    private void openMapFile() {
+        collect();
+        Path start = Files.isDirectory(s.workDir().resolve("out")) ? s.workDir().resolve("out") : s.workDir();
+        JFileChooser fc = new JFileChooser(start.toFile());
+        fc.setFileFilter(new FileNameExtensionFilter("Mapas (.ppm, .png)", "ppm", "png"));
+        if (fc.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        selectMapPath(fc.getSelectedFile().toPath().toAbsolutePath());
+    }
+
+    /** põe o caminho no combo (sem duplicar) e mostra o mapa */
+    private void selectMapPath(Path f) {
+        loadingMaps = true;
+        boolean found = false;
+        for (int i = 0; i < mapFiles.getItemCount(); i++) {
+            if (mapFiles.getItemAt(i).equals(f)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) mapFiles.addItem(f);
+        mapFiles.setSelectedItem(f);
+        loadingMaps = false;
+        loadMapFile(f);
+    }
+
+    /** janela separada, redimensionável, que acompanha o mapa atual */
+    private void toggleMapWindow() {
+        if (mapWindow != null) {
+            mapWindow.dispose();
+            mapWindow = null;
+            return;
+        }
+        JFrame w = new JFrame("Enki Launcher — mapa");
+        w.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        w.add(new JScrollPane(mapWindowView));
+        w.setSize(760, 760);
+        w.setLocationRelativeTo(this);
+        w.addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosed(WindowEvent e) {
+                mapWindow = null;
+            }
+        });
+        mapWindowView.setImage(currentMap);
+        w.setVisible(true);
+        mapWindow = w;
+    }
+
+    /** arrastar e soltar arquivos na janela: .bin vira mundo escolhido, .ppm/.png vira mapa */
+    private void dropFiles(JComponent target) {
+        target.setTransferHandler(new TransferHandler() {
+            @Override
+            public boolean canImport(TransferSupport t) {
+                return t.isDataFlavorSupported(DataFlavor.javaFileListFlavor);
+            }
+
+            @Override
+            public boolean importData(TransferSupport t) {
+                if (!canImport(t)) return false;
+                try {
+                    @SuppressWarnings("unchecked")
+                    List<File> files = (List<File>) t.getTransferable().getTransferData(DataFlavor.javaFileListFlavor);
+                    for (File f : files) {
+                        String name = f.getName().toLowerCase(Locale.ROOT);
+                        if (name.endsWith(".bin")) {
+                            worldFile.setText(f.getAbsolutePath());
+                            append("mundo arrastado: " + f.getName());
+                        } else if (name.endsWith(".ppm") || name.endsWith(".png")) {
+                            selectMapPath(f.toPath().toAbsolutePath());
+                        } else {
+                            append("formato não reconhecido: " + f.getName());
+                        }
+                    }
+                    return true;
+                } catch (Exception e) {
+                    append("não consegui ler o arquivo arrastado: " + e.getMessage());
+                    return false;
+                }
+            }
+        });
     }
 
     // ================================================================ widgets
@@ -326,7 +559,7 @@ public final class Launcher extends JFrame {
     /** escolher o .bin do mundo à mão, em vez de deixar o motor achar pela equivalência de geração */
     private JPanel worldFileRow() {
         worldFile.setToolTipText("Vazio: o motor escolhe o .bin pela equivalência (seed, grade, gerador). "
-            + "Preenchido: carrega exatamente este arquivo, e seed/grade/tamanho/gotas são ignorados.");
+            + "Preenchido: carrega exatamente este arquivo, e seed/grade/tamanho/mar/temperatura/gotas são ignorados.");
         worldFile.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
@@ -368,19 +601,12 @@ public final class Launcher extends JFrame {
     /** com um .bin escolhido, os parâmetros de geração não valem: desabilita os campos */
     private void syncWorldFileMode() {
         boolean manual = !worldFile.getText().isBlank();
-        for (JSpinner sp : new JSpinner[] {seed, size, world, droplets}) {
+        for (JSpinner sp : new JSpinner[] {seed, size, world, sea, temp, droplets}) {
             sp.setEnabled(!manual);
             ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setEnabled(!manual);
         }
         rndSeed.setEnabled(!manual);
         cache.setEnabled(!manual);
-    }
-
-    private void useSelectedWorld() {
-        Path f = worldList.getSelectedValue();
-        if (f == null) return;
-        worldFile.setText(f.toAbsolutePath().toString());
-        append("mundo escolhido: " + f.getFileName() + " (aba Jogar > Arquivo .bin)");
     }
 
     private JPanel sizeRow() {
@@ -423,7 +649,7 @@ public final class Launcher extends JFrame {
     private static JSpinner spin(Number v, Number min, Number max, Number step, String fmt) {
         JSpinner sp = new JSpinner(new SpinnerNumberModel(v, (Comparable) min, (Comparable) max, step));
         sp.setEditor(new JSpinner.NumberEditor(sp, fmt)); // sem separador de milhar
-        ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(9);
+        ((JSpinner.DefaultEditor) sp.getEditor()).getTextField().setColumns(8);
         return sp;
     }
 
@@ -436,9 +662,13 @@ public final class Launcher extends JFrame {
         return (Number) sp.getValue();
     }
 
-    // ================================================================ mapa
+    // ================================================================ imagem
     private static final class MapView extends JPanel {
         private BufferedImage img;
+
+        MapView() {
+            setBackground(new Color(32, 32, 36));
+        }
 
         void setImage(BufferedImage i) {
             img = i;
@@ -456,6 +686,14 @@ public final class Launcher extends JFrame {
             int h = (int) (img.getHeight() * k);
             g.drawImage(img, (getWidth() - w) / 2, (getHeight() - h) / 2, w, h, null);
         }
+    }
+
+    private static BufferedImage readImage(Path f) throws IOException {
+        String name = f.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (name.endsWith(".ppm")) return readPpm(f);
+        BufferedImage img = ImageIO.read(f.toFile());
+        if (img == null) throw new IOException("formato de imagem não reconhecido");
+        return img;
     }
 
     /** lê PPM binário (P6), o formato que o motor grava nos mapas */

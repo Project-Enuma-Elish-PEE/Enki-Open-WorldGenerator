@@ -39,11 +39,21 @@ pub struct Params {
     pub droplets: u32,
     /// multiplicador de densidade de rios (1 = padrão; >1 = mais rios)
     pub river: f32,
+    /// desvio de temperatura em °C (positivo = mundo mais quente)
+    pub temp: f32,
 }
 
 impl Default for Params {
     fn default() -> Self {
-        Self { seed: 7, n: 1500, world: 28_960.0, sea: 0.0, droplets: 280_000, river: 1.0 }
+        Self {
+            seed: 7,
+            n: 1500,
+            world: 28_960.0,
+            sea: 0.0,
+            droplets: 280_000,
+            river: 1.0,
+            temp: 0.0,
+        }
     }
 }
 
@@ -178,7 +188,7 @@ pub fn generate(p: &Params) -> World {
 
             // clima base de baixa frequência (GPU verificada, senão CPU paralelo)
             let t = clim_t[k];
-            let tp = clamp01(t * 0.62 + lat * 0.42);
+            let tp = clamp01(t * 0.62 + lat * 0.42 + p.temp / T_SPAN_C);
             let hm = clim_h[k];
             let desert = clamp01(smoothstep(0.56, 0.70, tp) * (1.0 - smoothstep(0.28, 0.42, hm)));
 

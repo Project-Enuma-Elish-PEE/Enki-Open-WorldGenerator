@@ -61,6 +61,7 @@ fn key(p: &Params) -> u64 {
     h = fnv1a(h, &p.sea.to_bits().to_le_bytes());
     h = fnv1a(h, &p.droplets.to_le_bytes());
     h = fnv1a(h, &p.river.to_bits().to_le_bytes());
+    h = fnv1a(h, &p.temp.to_bits().to_le_bytes());
     // modos que mudam o resultado do gerador
     fnv1a(
         h,

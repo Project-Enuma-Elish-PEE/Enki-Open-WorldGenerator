@@ -19,6 +19,8 @@ final class ProcessEngine implements Engine {
         add(a, "--seed", String.valueOf(s.seed));
         add(a, "--size", String.valueOf(s.size));
         add(a, "--world", f(s.world));
+        add(a, "--sea", f(s.sea));
+        add(a, "--temp", f(s.temp));
         if (s.droplets > 0) add(a, "--droplets", String.valueOf(s.droplets));
         add(a, "--river", f(s.river));
         add(a, "--mesh", String.valueOf(s.mesh));
@@ -30,6 +32,7 @@ final class ProcessEngine implements Engine {
         if (s.view > 0) add(a, "--view", f(s.view));
         if (s.walk) a.add("--walk");
         if (!s.cache) a.add("--no-cache");
+        if (!s.erode) a.add("--no-erode");
         a.add(s.gpu ? "--gpu" : "--no-gpu");
         if (!"auto".equals(s.simd)) add(a, "--simd", s.simd);
         if (cmd.equals("map")) add(a, "--out", "out/");

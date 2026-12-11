@@ -27,6 +27,9 @@ Opções:
 | `--seed N` | 7 | semente do mundo |
 | `--size N` | 1500 | células de geração por lado |
 | `--world m` | 28960 | lado do mundo em metros |
+| `--sea m` | 0 | nível do mar em metros |
+| `--temp C` | 0 | desvio de temperatura em °C (mundo mais quente/frio) |
+| `--no-erode` | — | pula as erosões (equivale a `NO_ERODE=1`) |
 | `--droplets N` | auto | gotas da erosão hidráulica; 0/omitido = 0,125 × `size²` (1500² → 281 mil) |
 | `--river X` | 1 | densidade de rios: >1 baixa o limiar de área e cria mais rios/afluentes; 0,2..8 |
 | `--mesh N` | 1024 | vértices por lado da malha no LOD 0 (limitado por `--size`) |
@@ -90,7 +93,7 @@ cair no CPU — o compute existe, roda e é descartado quando não bate bit a bi
 
 `generate()` é caro, então `persist.rs` grava o resultado em
 `cache/world_s<seed>_n<size>_d<gotas>_r<rios×100>_<hash>.bin`. A chave inclui seed, `--size`,
-`--world`, `--droplets`, `--river`, o nível do mar, `NO_ERODE` e um **hash de todo o
+`--world`, `--sea`, `--temp`, `--droplets`, `--river`, `NO_ERODE` e um **hash de todo o
 código em `src/terrain/`** (módulos + shader): editar o gerador invalida o cache sozinho, sem
 versão manual. Arquivo truncado ou de outra versão é ignorado e regerado. A
 gravação é atômica (arquivo temporário + rename). Leitura e escrita são em
@@ -98,7 +101,7 @@ streaming (cada vetor vai direto do/para o arquivo, sem cópia na RAM).
 
 Para usar um `.bin` específico (por exemplo, um mundo gerado por uma versão
 anterior do gerador que você quer manter), passe `--world-file caminho.bin`, ou
-escolha o arquivo no launcher (aba Jogar, ou "Usar selecionado" na aba Mundos).
+escolha o arquivo no launcher (painel de configurações, ou "Usar selecionado" na aba Mundos).
 Nesse modo nada é regerado: se o arquivo for inválido, o motor aborta com a
 causa em vez de gerar outro mundo no lugar.
 
