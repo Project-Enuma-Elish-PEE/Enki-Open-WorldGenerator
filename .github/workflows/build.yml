@@ -24,9 +24,13 @@ jobs:
             exe: enki.exe
     runs-on: ${{ matrix.os }}
     steps:
-      # o repo usa SHA-256 e o actions/checkout inicializa um repo SHA-1
-      # ("mismatched algorithms"); o git clone negocia o formato com o servidor
-      - name: Clona o repositório
+      # O repositório usa SHA-256 (formato de objetos do git). O
+      # actions/checkout inicializa o repo local em SHA-1 e o fetch contra o
+      # servidor falha com "mismatched algorithms: client sha1; server sha256".
+      # `git clone` negocia o formato com o servidor, então é ele que decide;
+      # o resto do workflow (cargo, javac, jar, upload-artifact, release) não
+      # depende de git.
+      - name: Clona o repositório (SHA-256)
         shell: bash
         run: |
           set -e
@@ -38,7 +42,9 @@ jobs:
           else
             git clone --depth 1 --branch "$GITHUB_REF_NAME" "$URL" .
           fi
-          git log -1 --oneline
+          echo "formato dos objetos: $(git rev-parse --show-object-format)"
+          echo "commit: $(git log -1 --format='%H %s')"
+          echo "github.sha: $GITHUB_SHA"
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-java@v4
         with:
