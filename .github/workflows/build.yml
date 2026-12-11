@@ -1,0 +1,73 @@
+name: build
+
+# Compila o motor em cada sistema e monta o jar do launcher com o binário
+# embutido em native/<os>-<arch>/. Em tags v* os jars vão para a release.
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  jar:
+    name: jar (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x86_64
+            exe: enki
+          - os: windows-latest
+            target: windows-x86_64
+            exe: enki.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Testa o gerador
+        run: cargo test --release
+
+      - name: Compila o motor
+        run: cargo build --release
+
+      - name: Monta o jar com o binário embutido
+        shell: bash
+        run: |
+          set -e
+          rm -rf dist
+          mkdir -p dist/native/${{ matrix.target }}
+          cp target/release/${{ matrix.exe }} dist/native/${{ matrix.target }}/
+          javac -d dist launcher/*.java
+          jar --create --file EnkiLauncher-${{ matrix.target }}.jar --main-class Launcher -C dist .
+
+      - name: Confere a extração do binário
+        shell: bash
+        run: java -jar EnkiLauncher-${{ matrix.target }}.jar --extract-bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EnkiLauncher-${{ matrix.target }}
+          path: EnkiLauncher-${{ matrix.target }}.jar
+          if-no-files-found: error
+
+  release:
+    name: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: jar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*.jar

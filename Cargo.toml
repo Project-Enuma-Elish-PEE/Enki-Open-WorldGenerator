@@ -3,6 +3,10 @@ name = "enki"
 version = "1.0.0"
 edition = "2021"
 
+[lib]
+name = "enki"
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 wgpu = "31"
 winit = "0.30"

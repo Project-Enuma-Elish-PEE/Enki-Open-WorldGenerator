@@ -1,0 +1,114 @@
+//! Mapas 2D (biomas, relevo, água) em PPM, uma pasta por mundo.
+
+
+use crate::terrain::{Params, World};
+use std::io::Write;
+use std::path::Path;
+
+pub fn write_ppm(path: &str, w: usize, h: usize, rgb: &[u8]) -> std::io::Result<()> {
+    if let Some(pos) = path.rfind('/') {
+        let _ = std::fs::create_dir_all(&path[..pos]);
+    }
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
+    write!(f, "P6\n{w} {h}\n255\n")?;
+    f.write_all(rgb)?;
+    Ok(())
+}
+
+pub fn dump_maps(
+    w: &World,
+    p: &Params,
+    out: &str,
+    cache: &str,
+    world_file: Option<&str>,
+) {
+    let n = w.n;
+    // uma pasta por mundo: os mapas não se misturam nem se sobrescrevem entre
+    // mundos diferentes, e o nome da pasta identifica o mundo
+    let id = match &world_file {
+        Some(f) => Path::new(f)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "mundo".into()),
+        None => Path::new(&crate::persist::path_for(cache, p))
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "mundo".into()),
+    };
+    let out = format!("{}/{}", out.trim_end_matches('/'), id);
+    std::fs::create_dir_all(&out).unwrap();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let info = format!(
+        "mundo: {id}\nseed: {}\ngrade: {}\ntamanho: {:.0} m\nmar: {:.0} m\ntemperatura: {:.1} °C\nforma: {}\ncelula: {:.2} m\ngerado_unix: {stamp}\n",
+        p.seed, p.n, p.world, p.sea, p.temp, p.shape.name(), w.cell_size()
+    );
+    std::fs::write(format!("{out}/info.txt"), info).unwrap();
+    let mut color = Vec::with_capacity(n * n * 3);
+    for c in &w.color {
+        color.extend_from_slice(c);
+    }
+    write_ppm(&format!("{out}/biomas.ppm"), n, n, &color).unwrap();
+
+    let mut relief = Vec::with_capacity(n * n * 3);
+    let lx = -0.55f32;
+    let lz = -0.55f32;
+    let ly = 0.62f32;
+    for j in 0..n {
+        for i in 0..n {
+            let nrm = w.normal(i, j);
+            let ndl = (nrm[0] * lx + nrm[1] * ly + nrm[2] * lz).max(0.0);
+            let shade = 0.34 + 0.78 * ndl;
+            let c = w.color[w.idx(i, j)];
+            relief.push((c[0] as f32 * shade).clamp(0.0, 255.0) as u8);
+            relief.push((c[1] as f32 * shade).clamp(0.0, 255.0) as u8);
+            relief.push((c[2] as f32 * shade).clamp(0.0, 255.0) as u8);
+        }
+    }
+    write_ppm(&format!("{out}/relevo.ppm"), n, n, &relief).unwrap();
+
+    let (mut hmin, mut hmax) = (f32::MAX, f32::MIN);
+    for k in 0..n * n {
+        hmin = hmin.min(w.height[k]);
+        hmax = hmax.max(w.height[k]);
+    }
+    let mut mask = Vec::with_capacity(n * n * 3);
+    for k in 0..n * n {
+        if w.mask[k] == 0 {
+            mask.extend_from_slice(&[0, 0, 0]);
+        } else if w.water[k] > w.height[k] + 0.05 {
+            mask.extend_from_slice(&[70, 130, 170]);
+        } else {
+            let v = ((w.height[k] - hmin) / (hmax - hmin).max(1.0) * 255.0) as u8;
+            mask.extend_from_slice(&[v, v, v]);
+        }
+    }
+    write_ppm(&format!("{out}/agua.ppm"), n, n, &mask).unwrap();
+    {
+        let mut hs: Vec<f32> = w.height.clone();
+        hs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        // índice em f64: com 8000² o f32 não representa len-1 exato e estourava
+        let q = |p: f32| hs[(((hs.len() - 1) as f64 * p as f64) as usize).min(hs.len() - 1)];
+        let water = (0..n * n).filter(|&k| w.water[k] > w.height[k] + 0.05).count() as f32 / (n * n) as f32;
+        eprintln!(
+            "[stats] h p1={:.0} p10={:.0} p50={:.0} p90={:.0} p99={:.0} max={:.0} · água {:.1}%",
+            q(0.01), q(0.10), q(0.50), q(0.90), q(0.99), q(1.0), water * 100.0
+        );
+    }
+    let mut mx = 0.0f32;
+    let mut cnt = 0usize;
+    for j in 1..n - 1 {
+        for i in 1..n - 1 {
+            let s = w.slope(i, j);
+            if s > 3.0 {
+                cnt += 1;
+            }
+            mx = mx.max(s);
+        }
+    }
+    eprintln!("[stats] inclinação máx {mx:.1} m/m · células >3 m/m: {cnt}");
+    eprintln!("[enki] mapas em {out}/{{biomas,relevo,agua}}.ppm");
+}
+

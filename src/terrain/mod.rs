@@ -10,7 +10,7 @@
 
 mod biomes;
 mod climate;
-pub(crate) mod tuning;
+pub mod tuning;
 mod erosion;
 mod hydrology;
 mod noise;

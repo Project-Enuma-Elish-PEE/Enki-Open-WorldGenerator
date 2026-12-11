@@ -207,6 +207,26 @@ Saídas por célula (`World`): `height`, `water`, `river`, `temp`, `humid`,
 - água por chunk, onde `water > height` (rios ficam pintados no terreno);
 - céu procedural (gradiente, sol, nuvens fBm) e detalhe procedural no fragmento.
 
+## Jar com o motor embutido
+
+O workflow `.github/workflows/build.yml` compila o motor e monta
+`EnkiLauncher-<os>-<arch>.jar` com o binário em `native/<os>-<arch>/`
+(Linux e Windows). Para rodar (Java 17+):
+
+```bash
+java -jar EnkiLauncher-linux-x86_64.jar
+```
+
+O launcher extrai o binário para o diretório temporário e o executa como
+processo filho: o mundo gerado (que pode ter gigabytes) vive no processo do
+motor e volta para o SO quando ele termina, em vez de ficar preso na memória
+da JVM. Para conferir qual binário seria usado:
+`java -jar EnkiLauncher-linux-x86_64.jar --extract-bin`.
+
+`cargo build --release` também gera a biblioteca (`libenki.so` / `enki.dll`)
+com a ABI C de `src/native.rs`, para embutir o gerador em outros programas
+(FFM/JNI ou qualquer linguagem com C ABI).
+
 ## Launcher (`launcher/`, Java 17+)
 
 Swing, sem dependências. Configura todas as opções acima, inicia o motor como

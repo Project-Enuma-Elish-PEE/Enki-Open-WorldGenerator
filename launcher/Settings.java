@@ -145,7 +145,11 @@ final class Settings {
     /** o que passar ao ProcessBuilder: caminho absoluto se houver pasta, senão o nome (PATH) */
     String exe() {
         Path b = Path.of(binary);
-        if (b.getParent() != null) return b.toAbsolutePath().toString();
+        if (b.getParent() != null) {
+            if (Files.isRegularFile(b)) return b.toAbsolutePath().toString();
+            Path emb = NativeBin.embedded();
+            return emb != null ? emb.toString() : b.toAbsolutePath().toString();
+        }
         // nome simples: procura onde o cargo coloca o binário antes de cair no PATH
         for (String dir : new String[] {"target/release", "target/debug", "."}) {
             for (String ext : new String[] {"", ".exe"}) {
@@ -153,7 +157,9 @@ final class Settings {
                 if (Files.isRegularFile(c)) return c.toString();
             }
         }
-        return binary;
+        // não achou no projeto: usa o binário embutido no jar (se houver)
+        Path emb = NativeBin.embedded();
+        return emb != null ? emb.toString() : binary;
     }
 
     Path cachePath() {

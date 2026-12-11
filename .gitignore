@@ -4,3 +4,5 @@
 /launcher/out
 /launcher/launcher.properties
 *.zip
+/dist
+EnkiLauncher-*.jar

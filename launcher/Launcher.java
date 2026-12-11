@@ -327,16 +327,23 @@ public final class Launcher extends JFrame {
             }
         });
 
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
-        bar.add(new JLabel("Filtrar:"));
-        mapFilter.setColumns(10);
-        bar.add(mapFilter);
-        bar.add(open);
-        bar.add(reload);
-        bar.add(detach);
-        bar.add(delete);
-        bar.add(deleteWorld);
-        bar.add(prune);
+        // duas linhas fixas: um FlowLayout único quebraria e o BorderLayout.NORTH
+        // reservaria altura de uma linha só, cortando os botões extras
+        JPanel bar1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        bar1.add(new JLabel("Filtrar:"));
+        mapFilter.setColumns(8);
+        bar1.add(mapFilter);
+        bar1.add(open);
+        bar1.add(reload);
+        bar1.add(detach);
+        JPanel bar2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        bar2.add(delete);
+        bar2.add(deleteWorld);
+        bar2.add(prune);
+        JPanel bar = new JPanel();
+        bar.setLayout(new BoxLayout(bar, BoxLayout.Y_AXIS));
+        bar.add(bar1);
+        bar.add(bar2);
 
         JPanel left = new JPanel(new BorderLayout(4, 4));
         left.add(bar, BorderLayout.NORTH);
@@ -1235,6 +1242,12 @@ public final class Launcher extends JFrame {
     }
 
     public static void main(String[] args) {
+        // diagnóstico: só extrai o binário embutido e imprime o caminho
+        if (args.length > 0 && args[0].equals("--extract-bin")) {
+            Path p = NativeBin.embedded();
+            System.out.println(p == null ? "(sem binário embutido para este sistema)" : p);
+            return;
+        }
         try {
             UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         } catch (Exception ignored) {

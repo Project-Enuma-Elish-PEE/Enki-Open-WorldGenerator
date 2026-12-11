@@ -1,0 +1,11 @@
+//! Enki OWG como biblioteca: o gerador pode ser usado pelo binário, por outros
+//! crates Rust e pela biblioteca dinâmica (`native`) carregada no launcher.
+//!
+//! O alvo `cdylib` exporta uma ABI C mínima (ver `native.rs`), consumida pelo
+//! Java via FFM (`java.lang.foreign`).
+
+pub mod maps;
+pub mod native;
+pub mod persist;
+pub mod render;
+pub mod terrain;
