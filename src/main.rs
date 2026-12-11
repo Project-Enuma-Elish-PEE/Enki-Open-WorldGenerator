@@ -48,6 +48,8 @@ struct Opts {
     speed: f32,
     /// .bin escolhido à mão: carrega exatamente este arquivo, sem checar equivalência
     world_file: Option<String>,
+    /// sobrescritas de ajustes finos: `--set chave=valor`
+    sets: Vec<(String, String)>,
 }
 
 fn parse() -> Opts {
@@ -68,6 +70,7 @@ fn parse() -> Opts {
         walk: false,
         speed: 8.0,
         world_file: None,
+        sets: Vec::new(),
     };
     o.p.droplets = 0; // 0 = automático (proporcional à grade), resolvido depois do laço
     let mut i = 2;
@@ -116,6 +119,10 @@ fn parse() -> Opts {
             "--world-file" => o.world_file = if v.trim().is_empty() { None } else { Some(v) },
             "--speed" => o.speed = v.parse().unwrap_or(8.0),
             "--simd" => std::env::set_var("WORLDGEN_SIMD", v),
+            "--set" => match v.split_once('=') {
+                Some((k, val)) => o.sets.push((k.trim().to_string(), val.trim().to_string())),
+                None => eprintln!("[enki] --set espera chave=valor (recebi {v})"),
+            },
             "--out" => o.out = v,
             "--w" => o.width = v.parse().unwrap_or(1600),
             "--h" => o.height = v.parse().unwrap_or(900),
@@ -193,6 +200,14 @@ fn load_or_generate(o: &Opts) -> terrain::World {
 
 fn main() {
     let o = parse();
+    if o.cmd == "params" {
+        tuning_params();
+        return;
+    }
+    if let Err(e) = terrain::tuning::init(&o.sets) {
+        eprintln!("[enki] configuração inválida: {e}");
+        std::process::exit(2);
+    }
     let world = Arc::new(load_or_generate(&o));
 
     match o.cmd.as_str() {
@@ -200,7 +215,15 @@ fn main() {
         "map" => dump_maps(&world, &o.out),
         "shot" => shot(world, &o),
         "run" => run(world, &o),
-        other => eprintln!("comandos: gen | map | shot | run  (recebi {other})"),
+        other => eprintln!("comandos: gen | map | shot | run | params  (recebi {other})"),
+    }
+}
+
+/// Lista os ajustes finos para interfaces: grupo|chave|tipo|valor padrão.
+fn tuning_params() {
+    let d = terrain::tuning::Tuning::default();
+    for sp in terrain::tuning::specs() {
+        println!("{}|{}|{}|{}", sp.group, sp.key, sp.kind, d.get(sp.key).unwrap_or_default());
     }
 }
 

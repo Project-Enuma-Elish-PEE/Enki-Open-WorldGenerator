@@ -1,7 +1,7 @@
 //! Erosão: Stream Power Law, difusão de talude, talude térmico e gotas.
 
 use super::backends::TerrainGenerator;
-use super::consts::*;
+use super::tuning::tun;
 use super::util::{par_rows, Rng};
 use std::thread;
 
@@ -12,7 +12,7 @@ pub(crate) fn stream_power(h: &mut [f32], acc: &[f32], n: usize, cell: f32) {
     let nn = n * n;
     let mut prev = vec![0.0f32; nn];
     let mut delta = vec![0.0f32; nn];
-    for _ in 0..SPL_ITERS {
+    for _ in 0..tun().spl_iters {
         prev.copy_from_slice(h);
         par_rows(&mut delta, n, |j, row| {
             let (j0, j1) = (j.saturating_sub(1), (j + 1).min(n - 1));
@@ -23,7 +23,7 @@ pub(crate) fn stream_power(h: &mut [f32], acc: &[f32], n: usize, cell: f32) {
                 let dz = (prev[j1 * n + i] - prev[j0 * n + i]) / ((j1 - j0) as f32 * cell);
                 let s = (dx * dx + dz * dz).sqrt();
                 let a_km2 = acc[k] * cell * cell * 1.0e-6;
-                let e = SPL_K * a_km2.powf(SPL_M) * s.powf(SPL_N);
+                let e = tun().spl_k * a_km2.powf(tun().spl_m) * s.powf(tun().spl_n);
                 *d = -e.min(prev[k].max(0.0) * 0.02);
             }
         });
@@ -39,7 +39,7 @@ pub(crate) fn stream_power(h: &mut [f32], acc: &[f32], n: usize, cell: f32) {
 pub(crate) fn nonlinear_diffuse(h: &mut [f32], n: usize, cell: f32, backend: &dyn TerrainGenerator) {
     let mut a = h.to_vec();
     let mut b = vec![0.0f32; nn_of(n)];
-    for _ in 0..DIFF_ITERS {
+    for _ in 0..tun().diff_iters {
         backend.diffuse(&a, &mut b, n, cell);
         std::mem::swap(&mut a, &mut b);
     }
@@ -105,8 +105,8 @@ pub(crate) fn erode(h: &mut [f32], n: usize, count: u32, seed: u32, sea: f32, ce
 pub(crate) fn erode_serial(h: &mut [f32], n: usize, count: u32, seed: u32, sea: f32, cell: f32) {
     let mut rng = Rng::new(seed.wrapping_add(12345));
     let inertia = 0.055f32;
-    let capacity_factor = KC;
-    let min_slope = EPS_SLOPE;
+    let capacity_factor = tun().kc;
+    let min_slope = tun().eps_slope;
     let deposit_speed = 0.28f32;
     let erode_speed = 0.35f32;
     let evaporate = 0.015f32;
@@ -114,7 +114,7 @@ pub(crate) fn erode_serial(h: &mut [f32], n: usize, count: u32, seed: u32, sea: 
     let max_steps = 42;
     let nm1 = n - 1;
     // raio do pincel em células (BRUSH_M metros), entre 1.5 e 6
-    let rb = (BRUSH_M / cell).clamp(1.5, 6.0);
+    let rb = (tun().brush_m / cell).clamp(1.5, 6.0);
     let mut bi = [0usize; 196];
     let mut bw = [0.0f32; 196];
 
@@ -325,8 +325,8 @@ fn sim_drop(
     ov: &mut Overlay,
 ) -> Vec<(u32, f32)> {
     let inertia = 0.055f32;
-    let capacity_factor = KC;
-    let min_slope = EPS_SLOPE;
+    let capacity_factor = tun().kc;
+    let min_slope = tun().eps_slope;
     let deposit_speed = 0.28f32;
     let erode_speed = 0.35f32;
     let evaporate = 0.015f32;
@@ -449,7 +449,7 @@ pub(crate) fn erode_parallel(h: &mut [f32], n: usize, count: u32, seed: u32, sea
         params.push([px, pz]);
     }
 
-    let rb = (BRUSH_M / cell).clamp(1.5, 6.0);
+    let rb = (tun().brush_m / cell).clamp(1.5, 6.0);
     let threads = std::env::var("WORLDGEN_ERODE_THREADS")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())

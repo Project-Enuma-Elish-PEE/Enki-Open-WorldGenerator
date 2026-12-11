@@ -1,7 +1,7 @@
 //! Hidrologia: priority-flood, D-Infinity, lagos, rios e ligação lago-rio.
 
 use super::backends::TerrainGenerator;
-use super::consts::*;
+use super::tuning::{tun, f2};
 use super::noise::{clamp01, Noise};
 use super::util::{hash01, mix32};
 use std::cmp::Reverse;
@@ -186,7 +186,7 @@ pub(crate) fn connect_water(
     // alcance proporcional ao mundo, não um valor fixo em metros: o mesmo
     // "perto" vale num mundo pequeno e num grande. A busca é em largura, então
     // o custo cresce com o alcance; o orçamento evita travar em grades enormes.
-    let max_cells = (world * RIVER_LINK_FRAC / cell).clamp(16.0, 4096.0) as i32;
+    let max_cells = (world * tun().river_link_frac / cell).clamp(16.0, 4096.0) as i32;
     let budget: usize = 600_000; // células expandidas por lago, no máximo
     let mut comp: Vec<u32> = Vec::new();
     let mut stack: Vec<u32> = Vec::new();
@@ -297,7 +297,7 @@ pub(crate) fn connect_water(
                 .map(|&c| h[c as usize])
                 .fold(f32::NEG_INFINITY, f32::max);
             let over = (rim - lw.min(rw)).max(0.0);
-            if over > RIVER_LINK_CUT {
+            if over > tun().river_link_cut {
                 cuts += 1;
             } else {
                 links += 1;
@@ -400,21 +400,21 @@ pub(crate) fn carve_rivers(
         eprintln!("[river] maior bacia {mx:.1} km² · maior altitude a montante {upmx:.0} m · célula {cell:.1} m");
     }
     let world = cell * (n - 1) as f32;
-    let min_km2 = world * world * 1.0e-6 * RIVER_MIN_FRAC / density.clamp(0.2, 8.0);
+    let min_km2 = world * world * 1.0e-6 * tun().river_min_frac / density.clamp(0.2, 8.0);
     let min_acc = ((min_km2 * 1.0e6) / (cell * cell)).max(1.0);
     let mut river = vec![0.0f32; nn];
     let mut carved = vec![0.0f32; nn]; // profundidade alvo (máximo, não soma)
     let n_i = n as i32;
     let sec_year = 31_557_600.0f32;
-    let rain = RAIN_MM_YR * 0.001;
+    let rain = tun().rain_mm_yr * 0.001;
 
     for k in 0..nn {
-        if up[k] < RIVER_SRC_H || h[k] <= sea || lake[k] > sea || landm[k] < 0.9 {
+        if up[k] < tun().river_src_h || h[k] <= sea || lake[k] > sea || landm[k] < 0.9 {
             continue;
         }
         // montanha: rios e afluentes normais. Planície: só o trecho que leva a um
         // lago, e só rio grande (afluentes pequenos não entram).
-        let plain = h[k] < PLAIN_H;
+        let plain = h[k] < tun().plain_h;
         if plain && !to_lake[k] {
             continue;
         }
@@ -425,7 +425,7 @@ pub(crate) fn carve_rivers(
         // --- 3. hidrologia: vazão, Manning e Lei de Hack ---
         let a_km2 = acc[k] * cell * cell * 1.0e-6;
         let q = a_km2 * 1.0e6 * rain / sec_year; // m³/s
-        let width = (W_COEFF * q.sqrt()).max(2.0 * cell);
+        let width = (tun().w_coeff * q.sqrt()).max(2.0 * cell);
         let (ci, cj) = ((k % n) as i32, (k / n) as i32);
         let (i0, i1) = ((ci.saturating_sub(1)) as usize, ((ci + 1).min(n_i - 1)) as usize);
         let (j0, j1) = ((cj.saturating_sub(1)) as usize, ((cj + 1).min(n_i - 1)) as usize);
@@ -433,19 +433,19 @@ pub(crate) fn carve_rivers(
         let dz = (h[j1 * n + ci as usize] - h[j0 * n + ci as usize]) / ((j1 - j0) as f32 * cell);
         let s = (dx * dx + dz * dz).sqrt().max(0.002);
         // v = R^(2/3) S^(1/2)/n,  Q = v W d  ->  d = (Q n / (W S^1/2))^(3/5)
-        let depth = ((q * MANNING_N / (width * s.sqrt())).powf(0.6) * DEPTH_SCALE)
+        let depth = ((q * tun().manning_n / (width * s.sqrt())).powf(0.6) * tun().depth_scale)
             .max(1.0)
             .min(42.0);
         // L = c A^h (Hack): controla o comprimento/meandro do canal
-        let l_km = HACK_C * a_km2.powf(HACK_H);
-        let sigma = (width / cell * RIVER_BRUSH).max(RIVER_BRUSH_MIN);
+        let l_km = tun().hack_c * a_km2.powf(tun().hack_h);
+        let sigma = (width / cell * tun().river_brush).max(tun().river_brush_min);
         let intensity = 0.35 + 0.65 * clamp01(a_km2 / (60.0 / density.clamp(0.2, 8.0)));
 
         // meandro: desloca o centro por um campo suave (coerente entre vizinhos)
         let (wx, wz) = (ci as f32 * cell, cj as f32 * cell);
         let amp = ((l_km * 15.0) / cell).clamp(0.5, 8.0);
-        let cx = ci as f32 + amp * noise.fbm(wx / 380.0 + 7.0, wz / 380.0 + 3.0, F2);
-        let cz = cj as f32 + amp * noise.fbm(wx / 380.0 + 19.0, wz / 380.0 + 29.0, F2);
+        let cx = ci as f32 + amp * noise.fbm(wx / 380.0 + 7.0, wz / 380.0 + 3.0, f2());
+        let cz = cj as f32 + amp * noise.fbm(wx / 380.0 + 19.0, wz / 380.0 + 29.0, f2());
 
         let rad = (sigma * 2.6).ceil() as i32 + 1;
         let inv2s2 = 1.0 / (2.0 * sigma * sigma);
@@ -551,11 +551,11 @@ pub(crate) fn find_lakes(
         }
         // lagos pequenos: sempre nas montanhas, só alguns poucos nas planícies;
         // o resto vira terra plana
-        let alpine = level >= LAKE_ALPINE_H;
-        let lucky = alpine || hash01(k0 as u32 ^ 0xa5a5_1f1f) < LAKE_PLAIN_KEEP;
+        let alpine = level >= tun().lake_alpine_h;
+        let lucky = alpine || hash01(k0 as u32 ^ 0xa5a5_1f1f) < tun().lake_plain_keep;
         let area = comp.len() as f32 * cell * cell; // m²: o critério não depende da grade
-        let max_area = if alpine { LAKE_MAX_ALPINE_M2 } else { LAKE_MAX_PLAIN_M2 };
-        let keep = area >= LAKE_MIN_M2 && area <= max_area && (level - bed) <= LAKE_MAX_DEPTH && lucky;
+        let max_area = if alpine { tun().lake_max_alpine_m2 } else { tun().lake_max_plain_m2 };
+        let keep = area >= tun().lake_min_m2 && area <= max_area && (level - bed) <= tun().lake_max_depth && lucky;
         for &c in comp.iter() {
             if keep {
                 lake[c] = level;
@@ -569,7 +569,7 @@ pub(crate) fn find_lakes(
     for (c, level) in fills {
         let x = (c % n) as f32 * cell;
         let y = (c / n) as f32 * cell;
-        let undul = clamp01(0.5 + 0.5 * noise.fbm(x / 450.0 + 41.0, y / 450.0 + 23.0, F2));
+        let undul = clamp01(0.5 + 0.5 * noise.fbm(x / 450.0 + 41.0, y / 450.0 + 23.0, f2()));
         h[c] = h[c].max(level + 1.4 * undul);
     }
     lake

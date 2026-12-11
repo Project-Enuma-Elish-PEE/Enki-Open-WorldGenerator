@@ -1,6 +1,6 @@
 //! Províncias de relevo: sítios sorteados, IDW e a forma de cada relevo.
 
-use super::consts::*;
+use super::tuning::tun;
 use super::Params;
 use super::noise::{smoothstep, Fbm, Noise};
 use super::util::Rng;
@@ -182,7 +182,7 @@ pub(crate) fn oct(scale: f32, lac: f32, max: u32, res: f32) -> u32 {
 
 #[inline]
 fn fb(scale: f32, max: u32, res: f32) -> Fbm {
-    Fbm { octaves: oct(scale, 2.0, max, res), lacunarity: 2.0, gain: H_GAIN_BASE }
+    Fbm { octaves: oct(scale, 2.0, max, res), lacunarity: 2.0, gain: tun().h_gain_base }
 }
 
 /// achata base e topo (curva em S): substitui a potência "agulha" por um
@@ -221,7 +221,7 @@ fn relief_height(kind: Relief, s: &Site, x: f32, z: f32, noise: &Noise, res: f32
 
             let (wx, wz) = noise.warp(rx2 / 1500.0 + ph, rz / 3400.0, 1.0, 0.65);
             // rede da 1ª oitava: 1500 / 2.3 = ~652 m; com cell=19 m isso dá 4 oitavas (antes 6, até 18 m)
-            let r = noise.ridged(wx * 2.3, wz * 2.3, Fbm { octaves: oct(652.0, 2.05, 6, res), lacunarity: 2.05, gain: H_GAIN_MTN });
+            let r = noise.ridged(wx * 2.3, wz * 2.3, Fbm { octaves: oct(652.0, 2.05, 6, res), lacunarity: 2.05, gain: tun().h_gain_mtn });
             // máscara anisotrópica: estreita transversalmente, longa na direção
             // da cordilheira -> espinha contínua em vez de bolhas
             let belt = noise.unit(rx2 / 2400.0 + ph + 11.0, rz / 5600.0 + 7.0, fb(5600.0, 2, res));
@@ -248,7 +248,7 @@ fn relief_height(kind: Relief, s: &Site, x: f32, z: f32, noise: &Noise, res: f32
             let hills = noise.fbm(
                 x / 1200.0 + ph,
                 z / 1200.0,
-                Fbm { octaves: oct(1200.0, 2.0, 3, res), lacunarity: 2.0, gain: H_GAIN_HILL },
+                Fbm { octaves: oct(1200.0, 2.0, 3, res), lacunarity: 2.0, gain: tun().h_gain_hill },
             );
             let broad = noise.fbm(x / 3200.0 + ph * 2.0, z / 3200.0, fb(3200.0, 2, res));
             90.0 + 210.0 * hills + 70.0 * broad

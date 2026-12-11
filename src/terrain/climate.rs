@@ -2,7 +2,7 @@
 
 use super::backends::{ClimateSpec, TerrainGenerator};
 use super::Params;
-use super::consts::*;
+use super::tuning::{tun, f3};
 use super::noise::{clamp01, Fbm, Noise};
 use super::util::{par_rows, sample_bilinear};
 
@@ -18,9 +18,9 @@ pub(crate) fn orographic_humidity(
     cell: f32,
 ) {
     let step_cells = 3.0f32;
-    let wind_len = (WIND_X * WIND_X + WIND_Z * WIND_Z).sqrt();
-    let wx = WIND_X / wind_len;
-    let wz = WIND_Z / wind_len;
+    let wind_len = (tun().wind_x * tun().wind_x + tun().wind_z * tun().wind_z).sqrt();
+    let wx = tun().wind_x / wind_len;
+    let wz = tun().wind_z / wind_len;
     for j in 0..n {
         for i in 0..n {
             let k = j * n + i;
@@ -29,9 +29,9 @@ pub(crate) fn orographic_humidity(
             let src_q = sample_bilinear(q, n, sx, sz);
             let src_h = sample_bilinear(h, n, sx, sz);
             let rise = ((h[k] - src_h) / (step_cells * cell)).max(0.0);
-            let p = src_q * rise * ORO_P;
-            q[k] = (src_q * (1.0 - ORO_EVAP) - p).max(0.0);
-            humid[k] = clamp01(humid[k] + p * ORO_HUMID);
+            let p = src_q * rise * tun().oro_p;
+            q[k] = (src_q * (1.0 - tun().oro_evap) - p).max(0.0);
+            humid[k] = clamp01(humid[k] + p * tun().oro_humid);
         }
     }
 }
@@ -46,12 +46,12 @@ pub(crate) fn climate_fields(p: &Params, world: f32, n: usize, backend: &dyn Ter
         seed: p.seed,
         n,
         world,
-        gain: H_GAIN_BASE,
+        gain: tun().h_gain_base,
         t: (26_000.0, 3.0, 9.0, 2),
         h: (24_000.0, 21.0, 5.0, 3),
         d: (6_500.0, 5.0, 13.0, 3),
-        disc_scale: DISC_SCALE,
-        coast_wobble: COAST_WOBBLE,
+        disc_scale: tun().disc_scale,
+        coast_wobble: tun().coast_wobble,
     };
     if let Some((t, h, d, ok)) = backend.climate(&spec) {
         if ok == [true; 3] {
@@ -81,17 +81,17 @@ pub(crate) fn climate_cpu(p: &Params, world: f32, n: usize) -> (Vec<f32>, Vec<f3
             let t = noise.unit(
                 x / 26_000.0 + 3.0,
                 y / 26_000.0 + 9.0,
-                Fbm { octaves: 2, lacunarity: 2.0, gain: H_GAIN_BASE },
+                Fbm { octaves: 2, lacunarity: 2.0, gain: tun().h_gain_base },
             );
             let h = noise.unit(
                 x / 24_000.0 + 21.0,
                 y / 24_000.0 + 5.0,
-                Fbm { octaves: 3, lacunarity: 2.0, gain: H_GAIN_BASE },
+                Fbm { octaves: 3, lacunarity: 2.0, gain: tun().h_gain_base },
             );
             let (cx, cy) = (fx - 0.5, fy - 0.5);
             let d = (cx * cx + cy * cy).sqrt() * 2.0;
-            let dn = d * DISC_SCALE
-                + COAST_WOBBLE * noise.fbm(x / 6500.0 + 5.0, y / 6500.0 + 13.0, F3);
+            let dn = d * tun().disc_scale
+                + tun().coast_wobble * noise.fbm(x / 6500.0 + 5.0, y / 6500.0 + 13.0, f3());
             *o = [t, h, dn];
         }
     });

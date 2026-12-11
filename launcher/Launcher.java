@@ -4,6 +4,8 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
+import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableRowSorter;
 import javax.swing.text.BadLocationException;
 import java.awt.*;
 import java.awt.datatransfer.DataFlavor;
@@ -12,10 +14,13 @@ import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
+import java.io.BufferedReader;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.ParseException;
@@ -23,6 +28,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -84,6 +91,19 @@ public final class Launcher extends JFrame {
     private boolean loadingMaps;
     private Path openedMap;
 
+    // ---- aba avançada (gerada a partir de `enki params`) ----
+    private final DefaultTableModel tuneModel =
+        new DefaultTableModel(new Object[] {"Grupo", "Parâmetro", "Valor", "Padrão"}, 0) {
+            @Override
+            public boolean isCellEditable(int r, int c) {
+                return c == 2;
+            }
+        };
+    private final JTable tuneTable = new JTable(tuneModel);
+    private final TableRowSorter<DefaultTableModel> tuneSorter = new TableRowSorter<>(tuneModel);
+    private final JTextField tuneFilter = new JTextField();
+    private boolean tuneLoaded;
+
     private Launcher() {
         super("Enki Launcher");
         simd.setSelectedItem(s.simd);
@@ -102,6 +122,10 @@ public final class Launcher extends JFrame {
         JTabbedPane tabs = new JTabbedPane();
         tabs.addTab("Mapa", mapTab());
         tabs.addTab("Mundos", worldsTab());
+        tabs.addTab("Avançado", advancedTab());
+        tabs.addChangeListener(e -> {
+            if ("Avançado".equals(tabs.getTitleAt(tabs.getSelectedIndex()))) loadTuning(false);
+        });
 
         JSplitPane lower = new JSplitPane(JSplitPane.VERTICAL_SPLIT, tabs, consolePanel());
         lower.setResizeWeight(0.62);
@@ -303,6 +327,113 @@ public final class Launcher extends JFrame {
         return p;
     }
 
+    // ================================================================ avançado
+    /** aba de ajustes finos: a lista vem do próprio motor (`enki params`) */
+    private JPanel advancedTab() {
+        tuneTable.setRowSorter(tuneSorter);
+        tuneTable.setFillsViewportHeight(true);
+        tuneTable.getColumnModel().getColumn(2).setPreferredWidth(140);
+        tuneFilter.setToolTipText("Filtra por grupo ou nome");
+        tuneFilter.getDocument().addDocumentListener(new DocumentListener() {
+            private void apply() {
+                String q = tuneFilter.getText().trim();
+                tuneSorter.setRowFilter(q.isEmpty() ? null : RowFilter.regexFilter("(?i)" + Pattern.quote(q)));
+            }
+
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                apply();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                apply();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                apply();
+            }
+        });
+        JButton reload = new JButton("Recarregar do motor");
+        reload.addActionListener(e -> loadTuning(true));
+        JButton reset = new JButton("Restaurar padrões");
+        reset.addActionListener(e -> {
+            for (int r = 0; r < tuneModel.getRowCount(); r++) {
+                tuneModel.setValueAt(tuneModel.getValueAt(r, 3), r, 2);
+            }
+        });
+        JPanel bar = new JPanel(new BorderLayout(6, 4));
+        JPanel btns = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        btns.add(new JLabel("Filtrar:"));
+        btns.add(tuneFilter);
+        btns.add(reload);
+        btns.add(reset);
+        bar.add(btns, BorderLayout.WEST);
+        tuneFilter.setColumns(18);
+
+        JPanel p = new JPanel(new BorderLayout());
+        p.add(bar, BorderLayout.NORTH);
+        p.add(new JScrollPane(tuneTable), BorderLayout.CENTER);
+        JLabel hint = new JLabel("  (valores vazios ou iguais ao padrão não são passados ao motor)");
+        hint.setForeground(Color.GRAY);
+        p.add(hint, BorderLayout.SOUTH);
+        return p;
+    }
+
+    /** lê `enki params`: linhas grupo|chave|tipo|padrão */
+    private void loadTuning(boolean force) {
+        if (tuneLoaded && !force) return;
+        collect();
+        List<String[]> specs = new ArrayList<>();
+        try {
+            ProcessBuilder pb = new ProcessBuilder(s.exe(), "params");
+            pb.directory(s.workDir().toFile());
+            Process proc = pb.start();
+            try (BufferedReader r = new BufferedReader(
+                new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    String[] f = line.split("\\|", 4);
+                    if (f.length == 4) specs.add(f);
+                }
+            }
+            proc.waitFor(15, TimeUnit.SECONDS);
+        } catch (IOException | RuntimeException e) {
+            append("não consegui listar os parâmetros do motor: " + e.getMessage() + " (compile com cargo build --release)");
+            return;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        if (specs.isEmpty()) {
+            append("o motor não devolveu parâmetros; pressione \"Recarregar do motor\".");
+            return;
+        }
+        tuneModel.setRowCount(0);
+        for (String[] f : specs) {
+            String key = f[1];
+            String def = f[3];
+            tuneModel.addRow(new Object[] {f[0], key, s.tuning.getOrDefault(key, def), def});
+        }
+        tuneLoaded = true;
+    }
+
+    /** tabela -> Settings.tuning: guarda só o que difere do padrão */
+    private void collectTuning() {
+        if (!tuneLoaded) return;
+        for (int r = 0; r < tuneModel.getRowCount(); r++) {
+            String key = String.valueOf(tuneModel.getValueAt(r, 1));
+            String val = String.valueOf(tuneModel.getValueAt(r, 2)).trim();
+            String def = String.valueOf(tuneModel.getValueAt(r, 3));
+            if (val.isEmpty() || val.equals(def)) {
+                s.tuning.remove(key);
+            } else {
+                s.tuning.put(key, val);
+            }
+        }
+    }
+
     // ================================================================ ações
     private void start(String cmd) {
         collect();
@@ -347,6 +478,7 @@ public final class Launcher extends JFrame {
 
     /** UI -> Settings */
     private void collect() {
+        collectTuning();
         s.binary = binary.getText().trim().isEmpty() ? "../target/release/enki" : binary.getText().trim();
         s.cwd = cwd.getText().trim().isEmpty() ? ".." : cwd.getText().trim();
         s.worldFile = worldFile.getText().trim();

@@ -35,6 +35,7 @@ final class ProcessEngine implements Engine {
         if (!s.erode) a.add("--no-erode");
         a.add(s.gpu ? "--gpu" : "--no-gpu");
         if (!"auto".equals(s.simd)) add(a, "--simd", s.simd);
+        for (var e : s.tuning.entrySet()) add(a, "--set", e.getKey() + "=" + e.getValue());
         if (cmd.equals("map")) add(a, "--out", "out/");
         return a;
     }

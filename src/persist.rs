@@ -32,7 +32,7 @@ fn fnv1a(mut h: u64, bytes: &[u8]) -> u64 {
 fn gen_hash() -> u64 {
     let mut h = fnv1a(0xcbf2_9ce4_8422_2325, include_bytes!("terrain/mod.rs"));
     for src in [
-        include_bytes!("terrain/consts.rs").as_slice(),
+        include_bytes!("terrain/tuning.rs").as_slice(),
         include_bytes!("terrain/util.rs").as_slice(),
         include_bytes!("terrain/noise.rs").as_slice(),
         include_bytes!("terrain/relief.rs").as_slice(),
@@ -62,6 +62,8 @@ fn key(p: &Params) -> u64 {
     h = fnv1a(h, &p.droplets.to_le_bytes());
     h = fnv1a(h, &p.river.to_bits().to_le_bytes());
     h = fnv1a(h, &p.temp.to_bits().to_le_bytes());
+    // ajustes finos (todos os parâmetros de Tuning)
+    h = fnv1a(h, &crate::terrain::tuning::tun().fingerprint().to_le_bytes());
     // modos que mudam o resultado do gerador
     fnv1a(
         h,

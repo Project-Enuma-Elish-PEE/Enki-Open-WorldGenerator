@@ -1,6 +1,6 @@
 //! Biomas: Whittaker contínuo e a paleta de cores.
 
-use super::consts::{LAPSE_C_M, T_SPAN_C};
+use super::tuning::tun;
 use super::noise::{clamp01, smoothstep};
 use super::World;
 
@@ -75,7 +75,7 @@ pub(crate) fn biome_color(w: &World, i: usize, j: usize, temp_local: f32, humid_
     let temp = temp_local;
     let humid = humid_local;
     // temperatura ao nível do mar, recuperada do gradiente adiabático
-    let temp_sea = clamp01(temp + (LAPSE_C_M / T_SPAN_C) * (h - w.sea).max(0.0));
+    let temp_sea = clamp01(temp + (tun().lapse_c_m / tun().t_span_c) * (h - w.sea).max(0.0));
 
     // água aberta (mar/lago). Célula de rio não conta: ela é pintada por mistura no fim.
     let in_river = river > 0.02 && water <= h + 3.4;

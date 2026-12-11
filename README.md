@@ -41,6 +41,7 @@ Opções:
 | `--no-cache` | — | ignora e não grava o cache |
 | `--world-file path` | — | carrega exatamente este `.bin`, sem checar equivalência; grade, tamanho e mar vêm do cabeçalho e `--seed/--size/--world/--droplets` não valem |
 | `--eye x,y,z --target x,y,z` | — | câmera do `shot` |
+| `--set chave=valor` | — | sobrescreve qualquer ajuste fino (repetível); `enki params` lista todos |
 
 Conversão dos mapas: `magick out/_relevo.ppm out/_relevo.png`.
 
@@ -200,6 +201,11 @@ Saídas por célula (`World`): `height`, `water`, `river`, `temp`, `humid`,
 
 Swing, sem dependências. Configura todas as opções acima, inicia o motor como
 processo filho, mostra a saída, lista/apaga mundos do cache e exibe os mapas 2D.
+A aba **Avançado** carrega `enki params` do próprio motor e deixa editar os 59
+ajustes finos (tectônica, erosão, hidrologia, clima, relevo, mundo): os valores
+diferentes do padrão são passados como `--set` e ficam salvos no
+`launcher.properties`. Painéis divisíveis, console redimensionável, mapa em
+janela separada e arrastar-e-soltar de `.bin`/`.ppm`/`.png` na janela.
 
 ```bash
 cd launcher

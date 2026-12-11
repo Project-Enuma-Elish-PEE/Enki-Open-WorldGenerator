@@ -3,6 +3,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Properties;
 
 /** Configurações do launcher, guardadas em launcher.properties (na pasta onde o launcher roda). */
@@ -40,6 +42,8 @@ final class Settings {
     boolean gpu = true;
     /** backend SIMD: "auto" detecta em tempo de execução */
     String simd = "auto";
+    /** ajustes finos do gerador sobrescritos (chave -> valor); o resto usa o padrão do motor */
+    final Map<String, String> tuning = new LinkedHashMap<>();
     String cacheDir = "cache";
 
     static Settings load() {
@@ -71,6 +75,9 @@ final class Settings {
         s.gpu = Boolean.parseBoolean(p.getProperty("gpu", String.valueOf(s.gpu)));
         s.simd = p.getProperty("simd", s.simd);
         s.cacheDir = p.getProperty("cacheDir", s.cacheDir);
+        for (String k : p.stringPropertyNames()) {
+            if (k.startsWith("tune.")) s.tuning.put(k.substring(5), p.getProperty(k));
+        }
         return s;
     }
 
@@ -97,6 +104,9 @@ final class Settings {
         p.setProperty("gpu", String.valueOf(gpu));
         p.setProperty("simd", simd);
         p.setProperty("cacheDir", cacheDir);
+        for (Map.Entry<String, String> e : tuning.entrySet()) {
+            p.setProperty("tune." + e.getKey(), e.getValue());
+        }
         try (OutputStream out = Files.newOutputStream(FILE)) {
             p.store(out, "Enki OWG launcher");
         } catch (IOException ignored) {
