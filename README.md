@@ -1,0 +1,226 @@
+# Enki OWG — Enki Open WorldGenerator
+
+Gerador de mundos abertos em Rust + cena 3D de inspeção (wgpu 31 + winit 0.30) +
+launcher em Java para testar o Enki. Nasceu como o `worldgen` do Temenanki e hoje
+é um projeto próprio.
+Sem assets: heightmap, água e cores saem só de matemática (hash/Perlin).
+
+Mundo padrão: **disco de terra de ~28,96 km de lado**, 1500² células de geração
+(~19 m/célula). A malha 3D é feita em **chunks com LOD**, só dos trechos que a
+câmera enxerga.
+
+## Rodar
+
+```bash
+cd ~/repo/enki
+
+cargo run --release -- run          # janela 3D (câmera livre ou caminhada)
+cargo run --release -- gen          # só gera o mundo e grava no cache
+cargo run --release -- map  --out out/   # mapas 2D (biomas/relevo/água)
+cargo run --release -- shot --out out/   # captura offscreen (PPM)
+```
+
+Opções:
+
+| opção | padrão | o que faz |
+|---|---|---|
+| `--seed N` | 7 | semente do mundo |
+| `--size N` | 1500 | células de geração por lado |
+| `--world m` | 28960 | lado do mundo em metros |
+| `--droplets N` | auto | gotas da erosão hidráulica; 0/omitido = 0,125 × `size²` (1500² → 281 mil) |
+| `--river X` | 1 | densidade de rios: >1 baixa o limiar de área e cria mais rios/afluentes; 0,2..8 |
+| `--mesh N` | 1024 | vértices por lado da malha no LOD 0 (limitado por `--size`) |
+| `--view m` | auto | distância de desenho; auto = 9 km andando, mundo todo voando |
+| `--walk` | desligado | começa andando no chão, num ponto seco e plano |
+| `--speed m/s` | 8 | velocidade de caminhada |
+| `--w` / `--h` | 1600 / 900 | tamanho da janela (`run`) ou da imagem (`shot`) |
+| `--cache dir` | `cache` | pasta do cache de mundos |
+| `--no-cache` | — | ignora e não grava o cache |
+| `--world-file path` | — | carrega exatamente este `.bin`, sem checar equivalência; grade, tamanho e mar vêm do cabeçalho e `--seed/--size/--world/--droplets` não valem |
+| `--eye x,y,z --target x,y,z` | — | câmera do `shot` |
+
+Conversão dos mapas: `magick out/_relevo.ppm out/_relevo.png`.
+
+Variáveis de ambiente:
+
+- `NO_ERODE=1` pula as erosões (útil para depurar o relevo base).
+- `WORLDGEN_SERIAL_ERODE=1` usa a erosão por gotas sequencial (algoritmo antigo).
+  O padrão é a versão paralela determinística, que gera um relevo diferente.
+- `WORLDGEN_ERODE_THREADS=N` fixa o nº de threads da erosão (serve para conferir
+  que o resultado é idêntico; o padrão é `available_parallelism`).
+- `WORLDGEN_SIMD=0|scalar|sse4.1|avx2|neon` escolhe o backend SIMD do gerador.
+  O padrão detecta em tempo de execução (AVX2, SSE4.1 ou NEON, senão escalar).
+  Os kernels vetorizados (difusão não-linear, insolação e box blur) reproduzem a
+  **mesma ordem de operações** do escalar, sem FMA nem reassociação, então o
+  mundo é **bit a bit idêntico** em qualquer backend.
+- `--simd` imprime o backend escolhido no início da geração (o mesmo que
+  `[simd] avx2` no log).
+- `WORLDGEN_GPU=0` desliga o compute da GPU no clima; `WORLDGEN_GPU=1` ou
+  `--gpu` força a tentativa. `--no-gpu` desliga.
+- `WORLDGEN_GPU_FORCE=1` aceita o resultado da GPU **sem** conferir contra o CPU
+  (muda a chave do cache; o mundo pode divergir do caminho CPU).
+- `DBG_TIME=1` imprime o tempo de cada etapa da geração.
+
+A geração roda na CPU e é portátil: não exige AVX2 nem `target-cpu=native`, então
+compila e roda em x86-64 baseline (SSE4.1), ARM64 e outras arquiteturas. O SIMD é
+**opcional em tempo de execução**: uma máquina sem AVX2/SSE4.1/NEON cai no laço
+escalar e produz exatamente o mesmo mundo.
+
+A GPU (wgpu) é usada no render, com shaders WGSL vendor-agnósticos (Vulkan,
+Metal, DX12 ou software), e **opcionalmente** no compute dos campos climáticos
+(temperatura, umidade e ruído da costa) em `climate.wgsl`. O resultado da GPU é
+conferido por amostragem determinística (8192 células) contra o CPU **campo a
+campo**; qualquer divergência de último bit mantém aquele campo no CPU. A erosão,
+a hidrologia (priority-flood, D-Infinity) e as gotas continuam sequenciais na CPU,
+porque não são paralelizáveis sem mudar o resultado. Na prática, drivers de GPU
+não garantem o mesmo arredondamento do CPU, então o caminho verificado costuma
+cair no CPU — o compute existe, roda e é descartado quando não bate bit a bit.
+
+### Controles na janela
+
+- clique esquerdo: captura o mouse (mouse-look); `Esc` solta (de novo: fecha)
+- `W A S D`: mover · `Shift`: correr (3x andando, 6x voando)
+- `F`: alterna **andar** (colide com o chão) e **voar** (câmera livre)
+- andando: `Space` pula; dentro d'água fica mais lento e, abaixo de ~1,2 m de
+  profundidade, nada na superfície
+- voando: `Space` / `Ctrl` sobem / descem
+- roda do mouse: muda a velocidade (vale nos dois modos)
+
+## Cache do mundo
+
+`generate()` é caro, então `persist.rs` grava o resultado em
+`cache/world_s<seed>_n<size>_d<gotas>_r<rios×100>_<hash>.bin`. A chave inclui seed, `--size`,
+`--world`, `--droplets`, `--river`, o nível do mar, `NO_ERODE` e um **hash de todo o
+código em `src/terrain/`** (módulos + shader): editar o gerador invalida o cache sozinho, sem
+versão manual. Arquivo truncado ou de outra versão é ignorado e regerado. A
+gravação é atômica (arquivo temporário + rename). Leitura e escrita são em
+streaming (cada vetor vai direto do/para o arquivo, sem cópia na RAM).
+
+Para usar um `.bin` específico (por exemplo, um mundo gerado por uma versão
+anterior do gerador que você quer manter), passe `--world-file caminho.bin`, ou
+escolha o arquivo no launcher (aba Jogar, ou "Usar selecionado" na aba Mundos).
+Nesse modo nada é regerado: se o arquivo for inválido, o motor aborta com a
+causa em vez de gerar outro mundo no lugar.
+
+## Pipeline (`src/terrain/`) — modelo físico
+
+O gerador é dividido em módulos: `mod.rs` (estrutura `World`/`Params` e a
+orquestração de `generate`), `noise.rs` (Perlin/fBm), `tectonics.rs`
+(flexura, falhas, soerguimento), `relief.rs` (províncias), `erosion.rs`
+(Stream Power, difusão, talude, gotas), `hydrology.rs` (priority-flood,
+D-Infinity, lagos, rios), `climate.rs` (campos climáticos, insolação,
+sombra de chuva), `biomes.rs` (Whittaker e cores), `consts.rs` (ajustes
+finos), `util.rs` (RNG, hashes, paralelismo) e `backends/` (`mod.rs` com a
+trait `TerrainGenerator`, `cpu.rs`, `simd.rs` e `gpu.rs`).
+
+O relevo é distribuído por **províncias**: 14x14 sítios com jitter e tipo
+sorteado por **roleta ponderada** — morros (0,27) e planícies (0,28) dominam,
+litoral (0,12), planalto (0,12), montanha (0,13) e bacia (0,08) são raros. Os
+3 sítios mais próximos são misturados por IDW com expoente 5 (queda rápida, a
+montanha não engole o morro vizinho). Perto da fronteira entre províncias a
+altura é puxada para uma média suave (IDW de expoente 2), então níveis
+diferentes se conectam em rampa — exceto montanhas acima de metade da
+amplitude máxima (`MOUNT_MAX_H`), que mantêm o cume. O perfil da montanha usa uma **sigmoide**
+para achatar o cume em platô em vez de agulha; a máscara da cordilheira é
+anisotrópica e limiarizada (`smoothstep`) para formar espinhas. Os morros usam
+fBm com Hurst menor que o das montanhas e poucas oitavas (superfície lisa).
+A persistência obedece a `gain = lacunarity^-H` (H=0,8 montanha, 0,5 warp,
+0,45 detalhe, 0,55 morro). Nas montanhas, um ruído de baixa frequência escolhe
+o flanco que vira **rampa acessível** (coordenada local esticada) e o oposto,
+que fica **penhasco** (coordenada comprimida); o `k` do perfil sigmoide varia
+junto, então o cume penhascoso é mais abrupto que o lado da rampa.
+
+1. **Tectônica e macro-relevo** — flexura litostérica resolvida por DFT 1D em
+   cada direção (`D·w'''' + Δρ·g·w = q`), soerguimento com decaimento exponencial
+   (`dz/dt = U - k·z`) e falhas com deslocamento em degrau, ruído 1D ao longo
+   do traço e domain warp severo perto da falha.
+2. **Erosão e sedimentação** — Stream Power Law (`E = K·A^m·S^n`, m≈0,5, n=1)
+   sobre a área do D-Infinity; difusão não-linear de talude
+   (`∂z/∂t = ∇·(D∇z)` com D explodindo acima do ângulo de repouso); erosão por
+   partículas com capacidade `C = max(-Δh, ε)·v·w·Kc` e deposição/erosão
+   conforme a concentração de sedimento. As gotas rodam em **blocos fixos
+   paralelos**: todas leem a mesma base do bloco e os deltas são aplicados na
+   ordem fixa dos índices, então o resultado não depende do nº de threads nem
+   da máquina (bit-a-bit entre núcleos diferentes).
+3. **Hidrologia** — roteamento múltiplo D-Infinity (`wi = Si^p/ΣSj^p`, p=1,4),
+   acúmulo de fluxo, vazão `Q ∝ A`, largura `W ∝ Q^0,5` e profundidade de
+   Manning `d = (Q·n/(W·√S))^(3/5)`. O comprimento do canal segue a Lei de Hack
+   (`L = c·A^0,6`), que controla a amplitude dos meandros. O limiar de área para
+   nascer rio é uma **fração da área do mundo** (`RIVER_MIN_FRAC`), então um
+   mundo de 12 km tem a mesma densidade relativa de rios que um de 29 km.
+4. **Climatologia** — temperatura com lapso adiabático de 6,5 °C/km; sombra de
+   chuva por advecção de vapor (`dq/dt + v·∇q = E - P`, com `P ∝ v·∇h` quando
+   positivo); insolação por aspecto (`I = I0·n·s`).
+5. **Pedologia e biomas** — Whittaker por distância euclidiana em `T×P`, com
+   mistura suave entre os centros; Holdridge com biotemperatura
+   `Tbio = T/(1 + 0,1·(Tmax-Tmin))`. Os campos de temperatura/umidade usam
+   ruído de baixa frequência (≈24–26 km) e a insolação por aspecto é amostrada
+   num raio de 4 células, para produzir manchas de bioma grandes e coerentes
+   (não é garantido que todos os biomas apareçam num mundo).
+6. **Escala** — fBm com Hurst explícito e Lei de Hack no dimensionamento dos rios.
+
+Fora do disco do continente **não há geração de relevo**: o exterior fica em
+terra chapada na altura `OUTSIDE_H`, sem ruído, erosão ou rios. As arestas do
+mapa deixam de ter relevo gerado.
+
+A drenagem é calculada duas vezes: antes da erosão (para alimentar o Stream
+Power) e depois (para lagos e rios finais). Priority-Flood com 8 vizinhos e
+desempate por hash fornece a superfície preenchida, a árvore de escoamento e a
+ordem de visita; os lagos são medidos antes de escavar os rios. Depois dos
+rios, `connect_water` procura em largura o rio mais próximo de cada lago num
+raio de **13% do lado do mundo** (`RIVER_LINK_FRAC`; ~1,5 km num mundo de
+12 km) e escava um canal com nível d'água interpolado — se o divisor não passar
+de `RIVER_LINK_CUT` (110 m), o lago e o rio ficam conectados.
+
+Constantes de ajuste ficam no topo do arquivo: `FLEX_D`, `FLEX_DRHO`,
+`FLEX_GAIN`, `UPLIFT_K`, `UPLIFT_GAIN`, `FAULT_COUNT`, `FAULT_W_CELLS`,
+`SPL_K`, `SPL_M`, `SPL_N`, `DIFF_D0`, `DIFF_DSLOPE`, `REPOSE_SLOPE`, `DIFF_ITERS`, `KC`,
+`MOUNT_MAX_H`, `RELIEF_W`, `RIVER_MIN_FRAC`, `RIVER_LINK_FRAC`, `RIVER_LINK_CUT`,
+`EPS_SLOPE`, `DINF_P`, `MANNING_N`, `W_COEFF`, `RAIN_MM_YR`, `HACK_H`,
+`LAPSE_C_M`, `T_SPAN_C`, `WIND_X/Z`, `ORO_P`, `INSOL_GAIN`, `H_GAIN_*`.
+
+Saídas por célula (`World`): `height`, `water`, `river`, `temp`, `humid`,
+`color`. Consultas de colisão: `ground_at(x, z)` (bilinear) e `water_at(x, z)`.
+
+## Render (`src/render.rs`, `*.wgsl`)
+
+- o mundo fica só na CPU (`Arc<World>`); a GPU recebe **chunks de 64×64 quads**,
+  construídos sob demanda (até 24 por quadro) e descartados quando passam de
+  700 na memória;
+- **5 níveis de LOD** por distância; **saias** escondem as frestas entre LODs;
+- **frustum culling** + corte por distância de vista; a névoa acompanha a
+  distância, então o corte não aparece;
+- água por chunk, onde `water > height` (rios ficam pintados no terreno);
+- céu procedural (gradiente, sol, nuvens fBm) e detalhe procedural no fragmento.
+
+## Launcher (`launcher/`, Java 17+)
+
+Swing, sem dependências. Configura todas as opções acima, inicia o motor como
+processo filho, mostra a saída, lista/apaga mundos do cache e exibe os mapas 2D.
+
+```bash
+cd launcher
+javac -d out *.java
+java -cp out Launcher
+```
+
+O campo "Executável" vem como `../target/release/enki` (o binário do
+`cargo build --release`, relativo à pasta `launcher/`). O motor roda na "Pasta
+de trabalho", por padrão `..` (a raiz do projeto, como no `cargo run`), então
+`cache/` e `out/` ficam ao lado do `Cargo.toml`. A UI
+fala com o motor pela interface `Engine`; uma futura `NativeEngine` (LWJGL via
+JNI ou API de funções externas) entra no lugar do `ProcessEngine` sem mexer na
+interface.
+
+## Limitações conhecidas
+
+- o mundo ainda é gerado inteiro em memória; a 200 km a célula fica grande. O
+  render já usa chunks, a **geração** ainda não;
+- `--mesh` não passa de `--size - 1` (cada vértice vem de uma célula);
+- rios são faixas de cor no terreno, sem malha de água; bordas de lago ainda
+  mostram o degrau da grade;
+- a erosão hidráulica é single-thread;
+- colisão só com o heightmap (sem rochas, árvores ou construções);
+- LODs diferentes podem mostrar uma pequena mudança de sombreamento ao cruzar
+  a fronteira;
+- sem vegetação, rochas ou normais em alta frequência; calibração visual manual.

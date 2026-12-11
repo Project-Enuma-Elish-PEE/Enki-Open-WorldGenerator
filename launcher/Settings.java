@@ -1,0 +1,135 @@
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+
+/** Configurações do launcher, guardadas em launcher.properties (na pasta onde o launcher roda). */
+final class Settings {
+    static final Path FILE = Path.of("launcher.properties");
+
+    /** caminho do executável do motor, relativo à pasta do launcher (nome simples = procura no PATH) */
+    String binary = "../target/release/enki";
+    /** pasta onde o motor roda: cache/ e out/ ficam aqui (como no `cargo run`, a raiz do projeto) */
+    String cwd = "..";
+    /** .bin escolhido à mão; vazio = o motor escolhe pela equivalência (seed, grade, gerador) */
+    String worldFile = "";
+    long seed = 7;
+    int size = 1500;
+    double world = 28_960;
+    /** gotas de erosão; 0 = automático (0,125 por célula da grade) */
+    int droplets = 0;
+    /** multiplicador de densidade de rios: 1 = padrão, >1 = mais rios e afluentes */
+    double river = 1;
+    int mesh = 1024;
+    /** distância de desenho em metros; 0 = automático */
+    double view = 0;
+    /** velocidade de caminhada em m/s */
+    double speed = 8;
+    int width = 1600;
+    int height = 900;
+    boolean walk = false;
+    boolean cache = true;
+    /** tenta o compute da GPU no clima (conferido; cai no CPU se divergir) */
+    boolean gpu = true;
+    /** backend SIMD: "auto" detecta em tempo de execução */
+    String simd = "auto";
+    String cacheDir = "cache";
+
+    static Settings load() {
+        Settings s = new Settings();
+        Properties p = new Properties();
+        try (InputStream in = Files.newInputStream(FILE)) {
+            p.load(in);
+        } catch (IOException e) {
+            return s; // primeira execução: padrões
+        }
+        s.binary = p.getProperty("binary", s.binary);
+        s.cwd = p.getProperty("cwd", s.cwd);
+        s.worldFile = p.getProperty("worldFile", s.worldFile);
+        s.seed = num(p, "seed", s.seed);
+        s.size = (int) num(p, "size", s.size);
+        s.world = dbl(p, "world", s.world);
+        s.droplets = (int) num(p, "droplets", s.droplets);
+        s.river = dbl(p, "river", s.river);
+        s.mesh = (int) num(p, "mesh", s.mesh);
+        s.view = dbl(p, "view", s.view);
+        s.speed = dbl(p, "speed", s.speed);
+        s.width = (int) num(p, "width", s.width);
+        s.height = (int) num(p, "height", s.height);
+        s.walk = Boolean.parseBoolean(p.getProperty("walk", String.valueOf(s.walk)));
+        s.cache = Boolean.parseBoolean(p.getProperty("cache", String.valueOf(s.cache)));
+        s.gpu = Boolean.parseBoolean(p.getProperty("gpu", String.valueOf(s.gpu)));
+        s.simd = p.getProperty("simd", s.simd);
+        s.cacheDir = p.getProperty("cacheDir", s.cacheDir);
+        return s;
+    }
+
+    void save() {
+        Properties p = new Properties();
+        p.setProperty("binary", binary);
+        p.setProperty("cwd", cwd);
+        p.setProperty("worldFile", worldFile);
+        p.setProperty("seed", String.valueOf(seed));
+        p.setProperty("size", String.valueOf(size));
+        p.setProperty("world", String.valueOf(world));
+        p.setProperty("droplets", String.valueOf(droplets));
+        p.setProperty("river", String.valueOf(river));
+        p.setProperty("mesh", String.valueOf(mesh));
+        p.setProperty("view", String.valueOf(view));
+        p.setProperty("speed", String.valueOf(speed));
+        p.setProperty("width", String.valueOf(width));
+        p.setProperty("height", String.valueOf(height));
+        p.setProperty("walk", String.valueOf(walk));
+        p.setProperty("cache", String.valueOf(cache));
+        p.setProperty("gpu", String.valueOf(gpu));
+        p.setProperty("simd", simd);
+        p.setProperty("cacheDir", cacheDir);
+        try (OutputStream out = Files.newOutputStream(FILE)) {
+            p.store(out, "Enki OWG launcher");
+        } catch (IOException ignored) {
+            // sem permissão de escrita: segue com as configurações em memória
+        }
+    }
+
+    /** pasta de trabalho do motor (cache/ e out/ ficam aqui) */
+    Path workDir() {
+        return Path.of(cwd).toAbsolutePath().normalize();
+    }
+
+    /** o que passar ao ProcessBuilder: caminho absoluto se houver pasta, senão o nome (PATH) */
+    String exe() {
+        Path b = Path.of(binary);
+        if (b.getParent() != null) return b.toAbsolutePath().toString();
+        // nome simples: procura onde o cargo coloca o binário antes de cair no PATH
+        for (String dir : new String[] {"target/release", "target/debug", "."}) {
+            for (String ext : new String[] {"", ".exe"}) {
+                Path c = workDir().resolve(dir).resolve(binary + ext);
+                if (Files.isRegularFile(c)) return c.toString();
+            }
+        }
+        return binary;
+    }
+
+    Path cachePath() {
+        Path c = Path.of(cacheDir);
+        return c.isAbsolute() ? c : workDir().resolve(c);
+    }
+
+    private static long num(Properties p, String k, long d) {
+        try {
+            return Long.parseLong(p.getProperty(k));
+        } catch (RuntimeException e) {
+            return d;
+        }
+    }
+
+    private static double dbl(Properties p, String k, double d) {
+        try {
+            return Double.parseDouble(p.getProperty(k));
+        } catch (RuntimeException e) {
+            return d;
+        }
+    }
+}
