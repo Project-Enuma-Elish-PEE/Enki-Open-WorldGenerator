@@ -90,6 +90,17 @@ struct PropModel {
 }
 
 /// Um draw de tufos: instâncias = árvores × tufos por árvore.
+/// Malha de uma planta do preview (editor de natureza), em mundo próprio.
+struct PlantModel {
+    vb: wgpu::Buffer,
+    ib: wgpu::Buffer,
+    icount: u32,
+    /// altura da árvore (m), para enquadrar a câmera
+    height: f32,
+    /// raio de copa (m)
+    crown: f32,
+}
+
 struct TuftDraw {
     key: u32,
     bind: wgpu::BindGroup,
@@ -280,6 +291,8 @@ pub struct Renderer {
     sky_bind: wgpu::BindGroup,
     /// 1 = skybox carregado; 0 = usa o gradiente procedural
     sky_flag: f32,
+    /// planta do preview (editor de natureza)
+    plant: Option<PlantModel>,
 }
 
 impl Renderer {
@@ -660,6 +673,7 @@ impl Renderer {
             tuft_draw: Vec::new(),
             sky_bind,
             sky_flag,
+            plant: None,
         }
     }
 
@@ -1090,6 +1104,20 @@ impl Renderer {
 
     /// Desenha um quadro na `view` (com `depth`), atualizando os chunks visíveis.
     pub fn render(&mut self, view: &wgpu::TextureView, depth: &wgpu::TextureView, cam: &Camera, aspect: f32, far: f32) {
+        self.render_rect(view, depth, cam, aspect, far, None);
+    }
+
+    /// Como [`Self::render`], mas desenhando só dentro de `rect` (x, y, w, h em
+    /// pixels) quando dado - usado para o preview na metade de cima da tela.
+    pub fn render_rect(
+        &mut self,
+        view: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        cam: &Camera,
+        aspect: f32,
+        far: f32,
+        rect: Option<[f32; 4]>,
+    ) {
         let far = far.min(self.view_dist * 1.25 + 500.0);
         self.update(cam, aspect, far, BUILD_BUDGET);
 
@@ -1140,6 +1168,9 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            if let Some([x, y, w, h]) = rect {
+                pass.set_viewport(x, y, w.max(1.0), h.max(1.0), 0.0, 1.0);
+            }
             pass.set_bind_group(0, &self.cam_bind, &[]);
 
             pass.set_bind_group(0, &self.sky_bind, &[]);
@@ -1188,6 +1219,99 @@ impl Renderer {
                     pass.draw_indexed(0..*wcount, 0, 0..1);
                 }
             }
+        }
+        self.queue.submit([enc.finish()]);
+    }
+
+    /// Sobe a malha de uma planta para o preview do editor de natureza.
+    ///
+    /// Os primeiros `wood` índices são madeira; o resto é folhagem, com cor
+    /// diferente (o terrain shader pinta pela cor de cada vértice).
+    pub fn set_plant(&mut self, mesh: &crate::obj::Mesh, wood: usize, height: f32, crown: f32) {
+        let (mut verts, mut idx) = (Vec::new(), Vec::new());
+        for (t, tri) in mesh.idx.chunks(3).enumerate() {
+            let col = if t * 3 < wood { [0.45, 0.32, 0.22] } else { [0.22, 0.42, 0.16] };
+            for &i in tri {
+                let i = i as usize;
+                verts.push(Tv { pos: mesh.pos[i], nrm: mesh.nrm[i], col });
+                idx.push(idx.len() as u32);
+            }
+        }
+        let vb = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("plant-vb"),
+            size: (verts.len() * std::mem::size_of::<Tv>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue.write_buffer(&vb, 0, bytemuck::cast_slice(&verts));
+        let ib = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("plant-ib"),
+            size: (idx.len() * std::mem::size_of::<u32>()) as u64,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        self.queue.write_buffer(&ib, 0, bytemuck::cast_slice(&idx));
+        self.plant = Some(PlantModel { vb, ib, icount: idx.len() as u32, height, crown });
+    }
+
+    /// Desenha só a planta do preview em `rect`, com a câmera orbitando em `yaw`.
+    pub fn render_plant(&mut self, view: &wgpu::TextureView, depth: &wgpu::TextureView, rect: [f32; 4], yaw: f32) {
+        let Some(pl) = &self.plant else { return };
+        let (w, h) = (rect[2].max(1.0), rect[3].max(1.0));
+        let aspect = w / h;
+        let target = [0.0, pl.height * 0.55, 0.0];
+        let dist = pl.height.max(pl.crown * 2.0) * 1.6;
+        let eye = [yaw.sin() * dist, target[1] + pl.height * 0.15, yaw.cos() * dist];
+        let vp = mul(perspective(0.75, aspect, 0.05, dist * 4.0), look_at(eye, target, [0.0, 1.0, 0.0]));
+        let c = Cam {
+            view_proj: [
+                [vp[0], vp[1], vp[2], vp[3]],
+                [vp[4], vp[5], vp[6], vp[7]],
+                [vp[8], vp[9], vp[10], vp[11]],
+                [vp[12], vp[13], vp[14], vp[15]],
+            ],
+            eye: [eye[0], eye[1], eye[2], 0.0],
+            sun: [SUN[0], SUN[1], SUN[2], 0.0],
+            // sem névoa: a câmera do preview fica perto do modelo
+            fog: [0.00002, 0.62, 0.70, 0.80],
+            time: [self.start.elapsed().as_secs_f32(), aspect, (0.75f32 * 0.5).tan(), 0.0],
+            fwd: [0.0, 0.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0, 0.0],
+        };
+        self.queue.write_buffer(&self.cam_buf, 0, bytemuck::bytes_of(&c));
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("plant") });
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("plant"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.10, g: 0.12, b: 0.14, a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_viewport(rect[0], rect[1], w, h, 0.0, 1.0);
+            // fundo: o mesmo céu do mundo
+            pass.set_bind_group(0, &self.sky_bind, &[]);
+            pass.set_pipeline(&self.sky_pipe);
+            pass.draw(0..3, 0..1);
+            // a planta usa o pipeline do terreno (posição, normal e cor por vértice)
+            pass.set_bind_group(0, &self.cam_bind, &[]);
+            pass.set_pipeline(&self.terrain_pipe);
+            pass.set_vertex_buffer(0, pl.vb.slice(..));
+            pass.set_index_buffer(pl.ib.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..pl.icount, 0, 0..1);
         }
         self.queue.submit([enc.finish()]);
     }

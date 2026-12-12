@@ -5,8 +5,10 @@
 //! para a interface, e `fingerprint()` entra na chave do cache, então mudar
 //! qualquer valor invalida o cache sozinho.
 //!
-//! O acesso é global e imutável depois de `init`: `tun().flex_d` etc.
+//! O acesso é global e estável: `tun().flex_d` etc. `replace` troca a
+//! configuração em uso (o app Android aplica o editor e regera o mundo).
 
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::OnceLock;
 
 use super::noise::Fbm;
@@ -527,14 +529,21 @@ pub fn specs() -> &'static [Spec] {
     SPECS
 }
 
-static CURRENT: OnceLock<Tuning> = OnceLock::new();
+static CURRENT: OnceLock<AtomicPtr<Tuning>> = OnceLock::new();
+
+/// O ponteiro atual; quem chama `tun()` pela primeira vez cria o padrão.
+fn slot() -> &'static AtomicPtr<Tuning> {
+    CURRENT.get_or_init(|| AtomicPtr::new(Box::into_raw(Box::new(Tuning::default()))))
+}
 
 /// configuração do processo (padrão se ninguém chamou `init`)
 pub fn tun() -> &'static Tuning {
-    CURRENT.get_or_init(Tuning::default)
+    // o valor apontado nunca é liberado (ver `replace`), então a referência
+    // vale enquanto o processo viver
+    unsafe { &*slot().load(Ordering::Acquire) }
 }
 
-/// aplica sobrescritas `chave=valor` uma única vez, no início do processo
+/// aplica sobrescritas `chave=valor` no início do processo
 pub fn init(overrides: &[(String, String)]) -> Result<(), String> {
     if overrides.is_empty() {
         return Ok(());
@@ -543,7 +552,17 @@ pub fn init(overrides: &[(String, String)]) -> Result<(), String> {
     for (k, v) in overrides {
         t.set(k, v)?;
     }
-    CURRENT.set(t).map_err(|_| "configuração já inicializada".to_string())
+    replace(t);
+    Ok(())
+}
+
+/// troca a configuração em uso (o app Android aplica o editor e regera o mundo).
+///
+/// O valor anterior fica vivo para sempre: quem já está lendo `tun()` em
+/// outra thread nunca vê memória liberada. A troca é rara (um botão), então o
+/// vazamento é desprezível.
+pub fn replace(t: Tuning) {
+    let _old = slot().swap(Box::into_raw(Box::new(t)), Ordering::AcqRel);
 }
 
 /// fBm helper de 2 oitavas (warp)

@@ -9,6 +9,8 @@
 #![cfg_attr(target_os = "android", allow(dead_code))]
 
 use crate::{client, maps, persist, render, terrain};
+#[cfg(target_os = "android")]
+use crate::hud::Hud;
 use render::{Camera, Renderer};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -520,6 +522,16 @@ struct App {
     last_req: Option<(i32, i32)>,
     /// props já em coordenadas locais, para desenhar
     props: Vec<render::PropInst>,
+    // ---- interface mobile (Android) ----
+    /// parâmetros do mundo (para regerar com outro tuning)
+    #[cfg(target_os = "android")]
+    params: terrain::Params,
+    /// HUD do toque e o editor
+    #[cfg(target_os = "android")]
+    hud: Option<Hud>,
+    /// mundo sendo gerado de novo em segundo plano
+    #[cfg(target_os = "android")]
+    regen: Option<std::sync::mpsc::Receiver<terrain::World>>,
 }
 
 /// cor do modelo por tipo (sRGB 0..1)
@@ -607,6 +619,12 @@ fn run_app(
         pending: None,
         last_req: None,
         props: vis,
+        #[cfg(target_os = "android")]
+        params: o.p,
+        #[cfg(target_os = "android")]
+        hud: None,
+        #[cfg(target_os = "android")]
+        regen: None,
     };
     ev.run_app(&mut app).expect("run");
 }
@@ -679,28 +697,15 @@ impl App {
     }
 
     /// um passo de caminhada: colisão com o chão, subida limitada, gravidade, pulo, água
-    fn walk(&mut self, dt: f32, fwd: [f32; 2], right: [f32; 2]) {
+    fn walk(&mut self, dt: f32, fwd: [f32; 2], right: [f32; 2], axes: [f32; 2], jump: bool, crouch: bool) {
         let w = self.world.clone();
         let lim = w.world - 2.0;
 
-        // direção desejada
-        let mut mv = [0.0f32; 2];
-        if self.keys.contains(&KeyCode::KeyW) {
-            mv[0] += fwd[0];
-            mv[1] += fwd[1];
-        }
-        if self.keys.contains(&KeyCode::KeyS) {
-            mv[0] -= fwd[0];
-            mv[1] -= fwd[1];
-        }
-        if self.keys.contains(&KeyCode::KeyD) {
-            mv[0] += right[0];
-            mv[1] += right[1];
-        }
-        if self.keys.contains(&KeyCode::KeyA) {
-            mv[0] -= right[0];
-            mv[1] -= right[1];
-        }
+        // direção desejada (analógica: meia inclinação = meia velocidade)
+        let mut mv = [
+            fwd[0] * axes[1] + right[0] * axes[0],
+            fwd[1] * axes[1] + right[1] * axes[0],
+        ];
 
         // velocidade: correr com Shift, mais lento dentro d'água
         let (ex, ez) = (self.cam.eye[0], self.cam.eye[2]);
@@ -708,6 +713,9 @@ impl App {
         let mut spd = self.walk_speed * self.speed_mult;
         if self.keys.contains(&KeyCode::ShiftLeft) {
             spd *= 3.0;
+        }
+        if crouch {
+            spd *= 0.5;
         }
         if depth_here > 0.3 {
             spd *= 0.6;
@@ -719,7 +727,9 @@ impl App {
         let len = (mv[0] * mv[0] + mv[1] * mv[1]).sqrt();
         if len > 1e-4 {
             let step = spd * dt;
-            mv = [mv[0] / len, mv[1] / len];
+            // mag 1 = velocidade cheia; joystick no meio anda devagar
+            let mag = len.min(1.0);
+            mv = [mv[0] / len * mag, mv[1] / len * mag];
             // um eixo por vez: encostar numa encosta íngreme desliza em vez de travar
             for (axis, m) in mv.iter().enumerate() {
                 let d = m * step;
@@ -743,9 +753,10 @@ impl App {
         let g = w.ground_at(x, z);
         let wl = w.water_at(x, z);
         // fundo raso: anda no leito; fundo (> 1.2 m): nada, com os olhos logo acima da água
-        let target = if wl > g + 1.2 { wl + 0.35 } else { g + EYE_H };
+        let eye_h = if crouch { EYE_H * 0.45 } else { EYE_H };
+        let target = if wl > g + 1.2 { wl + 0.35 } else { g + eye_h };
 
-        if self.grounded && self.keys.contains(&KeyCode::Space) {
+        if self.grounded && jump {
             self.vy = JUMP_V;
             self.grounded = false;
         }
@@ -762,6 +773,91 @@ impl App {
             self.grounded = true;
         } else if self.cam.eye[1] - target > 0.05 && self.vy != 0.0 {
             self.grounded = false;
+        }
+    }
+}
+
+// ------------------------------------------------------------ Android
+/// Ações da interface mobile que mexem no mundo ou no render.
+#[cfg(target_os = "android")]
+impl App {
+    /// Aplica o rascunho do tuning e gera o mundo de novo em segundo plano.
+    fn apply_tuning(&mut self) {
+        let Some(h) = &mut self.hud else { return };
+        terrain::tuning::replace(h.draft.clone());
+        h.busy = true;
+        let p = self.params;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let w = terrain::generate(&p);
+            let _ = tx.send(w);
+        });
+        self.regen = Some(rx);
+    }
+
+    /// Troca o mundo quando a geração em segundo plano termina.
+    fn poll_regen(&mut self) {
+        let Some(rx) = &self.regen else { return };
+        let w = match rx.try_recv() {
+            Ok(w) => w,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            // a thread morreu (pânico): libera o HUD em vez de ficar "gerando"
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                if let Some(h) = &mut self.hud {
+                    h.busy = false;
+                }
+                self.regen = None;
+                return;
+            }
+        };
+        self.world = Arc::new(w);
+        self.world_size = self.world.world;
+        let view = self.current_view();
+        if let Some(g) = self.gpu.as_mut() {
+            g.set_world(self.world.clone(), self.mesh, view);
+            // no Android não há streaming: os props do servidor não existem aqui
+            g.set_props(&[]);
+            self.props.clear();
+        }
+        if let Some(h) = &mut self.hud {
+            h.busy = false;
+        }
+        self.regen = None;
+    }
+
+    /// Gera a planta do editor de natureza e manda para o preview.
+    fn regen_plant(&mut self) {
+        use crate::terrain::scatter::{Kind, SPECIES};
+        let Some(h) = &self.hud else { return };
+        let (name, age) = (h.species_name(), h.age());
+        let Some(sp) = SPECIES.iter().find(|s| s.name == name) else { return };
+        if matches!(sp.kind, Kind::Animal) {
+            return;
+        }
+        let a = crate::tree::archetype_for(sp.name);
+        let temp01 = (sp.t.0 + sp.t.1) * 0.5;
+        let humid = (sp.h.0 + sp.h.1) * 0.5;
+        let stage = crate::tree::mu(a.level);
+        let mut g = crate::tree::grow(a, sp.name, temp01, humid, stage, 0.8, age, self.params.seed ^ 0x51ed_270b);
+        if g.mesh.idx.is_empty() && g.tufts.is_empty() {
+            if let Some(h) = &mut self.hud {
+                h.plant_info = format!("{} não cresce com esse clima", sp.name);
+            }
+            return;
+        }
+        crate::tree::bake_tufts(&mut g.mesh, &g.tufts);
+        let info = format!(
+            "{} · {:.1} m · {} triângulos · {} anos",
+            sp.name,
+            g.height,
+            g.mesh.idx.len() / 3,
+            age as u32
+        );
+        if let Some(r) = self.gpu.as_mut() {
+            r.set_plant(&g.mesh, g.wood, g.height, g.crown);
+        }
+        if let Some(h) = &mut self.hud {
+            h.plant_info = info;
         }
     }
 }
@@ -809,6 +905,11 @@ impl ApplicationHandler for App {
         renderer.set_world(self.world.clone(), self.mesh, self.current_view());
 
         self.depth = Some(render::make_depth(&renderer.device, size.width, size.height));
+        // interface mobile: HUD de toque + editor, desenhados pelo egui
+        #[cfg(target_os = "android")]
+        {
+            self.hud = Some(Hud::new(&window, &renderer.device, config.format));
+        }
         self.gpu = Some(renderer);
         self.config = Some(config);
         self.surface = Some(surface);
@@ -833,6 +934,15 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, ev: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // no jogo os toques alimentam o HUD (joystick + arrastar, vários dedos);
+        // no editor vão para o egui, que tem os widgets
+        #[cfg(target_os = "android")]
+        if let (Some(h), Some(win)) = (self.hud.as_mut(), self.window.as_ref()) {
+            match &event {
+                WindowEvent::Touch(t) if !h.editor => h.touch(t),
+                _ => h.on_event(win, &event),
+            }
+        }
         match event {
             WindowEvent::CloseRequested => ev.exit(),
             WindowEvent::KeyboardInput { event, .. } => {
@@ -902,9 +1012,47 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 self.stream_update();
+                #[cfg(target_os = "android")]
+                self.poll_regen();
                 let now = Instant::now();
                 let dt = (now - self.last).as_secs_f32().min(0.1);
                 self.last = now;
+
+                // vira a câmera com o arrasto do dedo
+                #[cfg(target_os = "android")]
+                if let Some(h) = &mut self.hud {
+                    let d = h.take_look();
+                    self.cam.yaw += d.x;
+                    self.cam.pitch = (self.cam.pitch - d.y).clamp(-1.45, 1.45);
+                }
+
+                // entrada combinada: teclado + HUD de toque
+                let mut axes = [0.0f32; 2];
+                if self.keys.contains(&KeyCode::KeyW) {
+                    axes[1] += 1.0;
+                }
+                if self.keys.contains(&KeyCode::KeyS) {
+                    axes[1] -= 1.0;
+                }
+                if self.keys.contains(&KeyCode::KeyD) {
+                    axes[0] += 1.0;
+                }
+                if self.keys.contains(&KeyCode::KeyA) {
+                    axes[0] -= 1.0;
+                }
+                #[allow(unused_mut)] // os toques que somam só existem no Android
+                let mut jump = self.keys.contains(&KeyCode::Space);
+                #[allow(unused_mut)]
+                let mut crouch = self.keys.contains(&KeyCode::ControlLeft);
+                #[cfg(target_os = "android")]
+                if let Some(h) = &mut self.hud {
+                    axes[0] += h.joy[0];
+                    axes[1] += h.joy[1];
+                    jump |= h.jump || h.jump_edge;
+                    crouch |= h.down;
+                    h.jump_edge = false;
+                }
+                let axes = [axes[0].clamp(-1.0, 1.0), axes[1].clamp(-1.0, 1.0)];
 
                 // eixos horizontais da câmera (normalizados)
                 let d = self.cam.dir();
@@ -913,36 +1061,48 @@ impl ApplicationHandler for App {
                 let right = [-fwd[1], fwd[0]];
 
                 if self.walking {
-                    self.walk(dt, fwd, right);
+                    self.walk(dt, fwd, right, axes, jump, crouch);
                 } else {
                     // voo livre
                     let mut speed = 260.0 * (self.world_size / 4096.0) * dt * self.speed_mult;
                     if self.keys.contains(&KeyCode::ShiftLeft) {
                         speed *= 6.0;
                     }
-                    if self.keys.contains(&KeyCode::KeyW) {
-                        self.cam.eye[0] += fwd[0] * speed;
-                        self.cam.eye[2] += fwd[1] * speed;
-                    }
-                    if self.keys.contains(&KeyCode::KeyS) {
-                        self.cam.eye[0] -= fwd[0] * speed;
-                        self.cam.eye[2] -= fwd[1] * speed;
-                    }
-                    if self.keys.contains(&KeyCode::KeyA) {
-                        self.cam.eye[0] -= right[0] * speed;
-                        self.cam.eye[2] -= right[1] * speed;
-                    }
-                    if self.keys.contains(&KeyCode::KeyD) {
-                        self.cam.eye[0] += right[0] * speed;
-                        self.cam.eye[2] += right[1] * speed;
-                    }
-                    if self.keys.contains(&KeyCode::Space) {
+                    self.cam.eye[0] += (fwd[0] * axes[1] + right[0] * axes[0]) * speed;
+                    self.cam.eye[2] += (fwd[1] * axes[1] + right[1] * axes[0]) * speed;
+                    if jump {
                         self.cam.eye[1] += speed;
                     }
-                    if self.keys.contains(&KeyCode::ControlLeft) {
+                    if crouch {
                         self.cam.eye[1] -= speed;
                     }
                 }
+
+                // interface mobile (egui): HUD ou editor, e as ações pedidas
+                #[cfg(target_os = "android")]
+                let ui_frame = if self.hud.is_some() {
+                    let walking = self.walking;
+                    let win = self.window.clone().unwrap();
+                    let (frame, act) = self.hud.as_mut().unwrap().run(&win, walking);
+                    if act.toggle_walk {
+                        self.toggle_walk();
+                    }
+                    if act.apply_tuning {
+                        self.apply_tuning();
+                    }
+                    if act.regen_plant {
+                        self.regen_plant();
+                    }
+                    Some(frame)
+                } else {
+                    None
+                };
+
+                #[cfg(target_os = "android")]
+                let (editor, nature) =
+                    self.hud.as_ref().map(|h| (h.editor, h.plant_preview())).unwrap_or((false, false));
+                #[cfg(not(target_os = "android"))]
+                let (editor, nature) = (false, false);
 
                 if let (Some(s), Some(g), Some(cfg), Some(depth)) =
                     (self.surface.as_ref(), self.gpu.as_mut(), self.config.as_ref(), self.depth.as_ref())
@@ -957,13 +1117,54 @@ impl ApplicationHandler for App {
                         _ => return,
                     };
                     let view = frame.texture.create_view(&Default::default());
-                    g.render(
-                        &view,
-                        depth,
-                        &self.cam,
-                        cfg.width as f32 / cfg.height as f32,
-                        self.world_size * 1.8,
-                    );
+                    if editor {
+                        // editor: o mostrador fica na metade de cima e os
+                        // controles na de baixo (o painel do egui cobre o resto)
+                        let rect = [0.0, 0.0, cfg.width as f32, cfg.height as f32 * 0.5];
+                        if nature {
+                            let yaw = g.start.elapsed().as_secs_f32() * 0.4;
+                            g.render_plant(&view, depth, rect, yaw);
+                        } else {
+                            g.render_rect(&view, depth, &self.cam, rect[2] / rect[3], self.world_size * 1.8, Some(rect));
+                        }
+                    } else {
+                        g.render(
+                            &view,
+                            depth,
+                            &self.cam,
+                            cfg.width as f32 / cfg.height as f32,
+                            self.world_size * 1.8,
+                        );
+                    }
+                    // egui por cima do 3D
+                    #[cfg(target_os = "android")]
+                    if let Some(ui_frame) = &ui_frame {
+                        if let Some(h) = &mut self.hud {
+                            let mut enc = g.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                label: Some("egui"),
+                            });
+                            {
+                                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                    label: Some("egui"),
+                                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                        view: &view,
+                                        depth_slice: None,
+                                        resolve_target: None,
+                                        ops: wgpu::Operations {
+                                            load: wgpu::LoadOp::Load,
+                                            store: wgpu::StoreOp::Store,
+                                        },
+                                    })],
+                                    depth_stencil_attachment: None,
+                                    timestamp_writes: None,
+                                    occlusion_query_set: None,
+                                    multiview_mask: None,
+                                });
+                                h.paint(&g.device, &g.queue, &mut pass, ui_frame, [cfg.width, cfg.height]);
+                            }
+                            g.queue.submit([enc.finish()]);
+                        }
+                    }
                     g.queue.present(frame);
                 }
             }
@@ -985,7 +1186,7 @@ fn mobile_opts() -> Opts {
     let mut o = base_opts();
     o.p.n = 256;
     o.p.droplets = ((o.p.n * o.p.n) as f64 * 0.125) as u32;
-    o.walk = false;
+    o.walk = true;
     o
 }
 

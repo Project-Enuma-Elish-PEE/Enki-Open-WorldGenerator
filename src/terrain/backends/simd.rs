@@ -613,6 +613,7 @@ mod neon {
     }
 
     #[target_feature(enable = "neon")]
+    #[allow(clippy::too_many_arguments)] // kernel: buffers independentes
     pub unsafe fn insolation_neon(
         height: &[f32],
         temp0: &[f32],

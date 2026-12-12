@@ -9,6 +9,10 @@
 
 #[cfg(feature = "render")]
 pub mod app;
+#[cfg(feature = "render")]
+pub mod egui_painter;
+#[cfg(all(feature = "render", target_os = "android"))]
+pub mod hud;
 pub mod client;
 pub mod maps;
 pub mod native;

@@ -33,6 +33,7 @@ use tectonics::{build_tectonics, fault_effect, make_faults};
 use util::{par_rows, progress};
 
 /// Parâmetros de geração do mundo.
+#[derive(Clone, Copy)]
 pub struct Params {
     /// Seed do mundo.
     pub seed: u32,

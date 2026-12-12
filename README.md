@@ -280,6 +280,28 @@ gradle wrapper            # só na primeira vez (gera o ./gradlew)
 ./gradlew assembleDebug    # APK em app/build/outputs/apk/debug/
 ```
 
+### Interface mobile (`src/hud.rs`)
+
+Mobile first: o app abre andando em primeira pessoa, com controles por toque.
+
+- **Arrastar o dedo** fora dos controles vira a câmera (olhar).
+- **Joystick** no canto esquerdo anda/voa na direção da câmera (analógico: meia
+  inclinação = meia velocidade).
+- **Botões** à direita: `Voar`/`Andar` alterna os modos; `Pular`/`Subir` e
+  `Abaixar`/`Descer` (andando abaixa a câmera e desacelera; voando sobe/desce).
+- **Editor** (botão no alto à direita) abre o painel na **metade inferior**,
+  com o mostrador na metade de cima:
+  - aba **Mundo**: sliders de todos os parâmetros do gerador (os mesmos do
+    launcher, agrupados), `Aplicar e gerar mundo` regera o mundo em segundo
+    plano com o novo tuning (`tuning::replace`), e `Voltar aos padrões`;
+  - aba **Natureza**: espécie e idade da planta; o preview 3D gira sozinho.
+
+Os widgets são do **egui** (`egui` + `egui-winit`): o egui cuida de layout,
+texto e sliders. O desenho é nosso (`src/egui_painter.rs` + `src/egui.wgsl`),
+porque o `egui-wgpu` oficial ainda depende do wgpu 30 e o Enki usa o 31. No
+modo jogo o egui só desenha: os toques são lidos do winit, já que o egui tem um
+único ponteiro e o jogo precisa do joystick e do arrasto ao mesmo tempo.
+
 O `cargo ndk` compila **só a lib** (`--lib`): no Android não existe `main()`, e
 o binário do desktop não é construído para o alvo. O workflow `build.yml` tem
 o job `android`: em qualquer push ele gera o APK como artefato do Actions, e
@@ -337,7 +359,9 @@ interface.
 - colisão só com o heightmap (sem rochas, árvores ou construções);
 - LODs diferentes podem mostrar uma pequena mudança de sombreamento ao cruzar
   a fronteira;
-- sem vegetação, rochas ou normais em alta frequência; calibração visual manual.
+- sem vegetação, rochas ou normais em alta frequência; calibração visual manual;
+- no Android não há streaming (o mundo é gerado em memória, 256 células) nem
+  LOD de props; a interface mobile é recente e calibração visual é manual.
 
 ## Créditos
 
