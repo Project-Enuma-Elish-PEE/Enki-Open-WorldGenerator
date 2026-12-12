@@ -1025,6 +1025,11 @@ impl ApplicationHandler for App {
                     self.cam.yaw += d.x;
                     self.cam.pitch = (self.cam.pitch - d.y).clamp(-1.45, 1.45);
                 }
+                // botão Voar/Andar: alterna o modo no toque
+                #[cfg(target_os = "android")]
+                if self.hud.as_mut().is_some_and(|h| std::mem::take(&mut h.toggle_walk)) {
+                    self.toggle_walk();
+                }
 
                 // entrada combinada: teclado + HUD de toque
                 #[cfg(target_os = "android")]
@@ -1088,9 +1093,6 @@ impl ApplicationHandler for App {
                     let walking = self.walking;
                     let win = self.window.clone().unwrap();
                     let (frame, act) = self.hud.as_mut().unwrap().run(&win, walking);
-                    if act.toggle_walk {
-                        self.toggle_walk();
-                    }
                     if act.apply_tuning {
                         self.apply_tuning();
                     }

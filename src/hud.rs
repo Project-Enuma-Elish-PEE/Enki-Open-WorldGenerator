@@ -30,8 +30,6 @@ pub struct Frame {
 /// O que a interface pediu ao app neste quadro.
 #[derive(Default)]
 pub struct Actions {
-    /// alternar andar/voar
-    pub toggle_walk: bool,
     /// aplicar o rascunho do tuning e gerar o mundo de novo
     pub apply_tuning: bool,
     /// gerar a planta do preview (espécie/idade mudaram)
