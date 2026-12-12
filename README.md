@@ -5,7 +5,7 @@ com interface mobile em egui) + launcher em Java para testar o Enki. Nasceu
 como o `worldgen` do Temenanki e hoje é um projeto próprio.
 Sem assets: heightmap, água e cores saem só de matemática (hash/Perlin).
 
-Versão estável: **1.2.2** ([versionamento semântico](https://semver.org/lang/pt-BR/)).
+Versão estável: **1.2.3** ([versionamento semântico](https://semver.org/lang/pt-BR/)).
 
 Mundo padrão: **disco de terra de ~28,96 km de lado**, 1500² células de geração
 (~19 m/célula). A malha 3D é feita em **chunks com LOD**, só dos trechos que a
@@ -386,6 +386,16 @@ interface.
 - [Gabicnt](https://github.com/Gabicnt) — direção artística e QA
 
 O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
+
+## v1.2.3 - correções da interface mobile
+
+- **Fontes**: a dependência do egui agora pede `default_fonts`; sem ela não há
+  fonte embutida e todo caractere virava `.notdef` (os retângulos no celular).
+  Acentos incluídos.
+- **Velocidade**: slider no editor (0,5x..20x, padrão 5x no celular) para
+  andar e voar; o joystick continua analógico.
+- `examples/egui_paint.rs`: desenha uma UI de exemplo num alvo offscreen para
+  conferir o painter e a fonte sem aparelho.
 
 ## v1.2.2 - interface mobile (Android)
 
