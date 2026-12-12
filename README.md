@@ -400,6 +400,10 @@ O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
   Acentos incluídos.
 - **Velocidade**: slider no editor (0,5x..20x, padrão 5x no celular) para
   andar e voar; o joystick continua analógico.
+- **Orientação por modo**: o jogo roda travado em paisagem; o editor gira a
+  tela para retrato (metade/metade) e volta ao fechar.
+- **Botão Voar/Andar**: o toque agora alterna o modo de verdade (a flag era
+  gravada mas não lida).
 - `examples/egui_paint.rs`: desenha uma UI de exemplo num alvo offscreen para
   conferir o painter e a fonte sem aparelho.
 
