@@ -1,8 +1,8 @@
 # Enki OWG — Enki Open WorldGenerator
 
-Gerador de mundos abertos em Rust + cena 3D de inspeção (wgpu 31 + winit 0.30) +
-launcher em Java para testar o Enki. Nasceu como o `worldgen` do Temenanki e hoje
-é um projeto próprio.
+Gerador de mundos abertos em Rust + cena 3D de inspeção (wgpu 31 + winit 0.30,
+com interface mobile em egui) + launcher em Java para testar o Enki. Nasceu
+como o `worldgen` do Temenanki e hoje é um projeto próprio.
 Sem assets: heightmap, água e cores saem só de matemática (hash/Perlin).
 
 Versão estável: **1.2.1** ([versionamento semântico](https://semver.org/lang/pt-BR/)).
@@ -259,10 +259,15 @@ gerador nem do código de plantas.
 Estrutura:
 
 - `src/app.rs` - todo o app (desktop e Android); `mobile_opts()` gera um mundo
-  menor (256 células) em memória, sem cache em disco.
+  menor (256 células) em memória, sem cache em disco, começando em primeira
+  pessoa.
+- `src/hud.rs` - HUD de jogo (joystick/botões) e editor de mundo/natureza,
+  com o roteamento dos toques.
+- `src/egui_painter.rs` + `src/egui.wgsl` - desenho das malhas do egui no wgpu 31.
 - `android/` - projeto Gradle: `app/build.gradle.kts` roda `cargo ndk` e copia
   `libenki.so` para `jniLibs/`; `AndroidManifest.xml` declara a `NativeActivity`
-  (`android.app.lib_name = enki`) e a permissão de Internet (cliente TCP).
+  (`android.app.lib_name = enki`), a permissão de Internet (cliente TCP) e a
+  orientação paisagem (`sensorLandscape`).
 
 Pré-requisitos (uma vez):
 
@@ -284,17 +289,21 @@ gradle wrapper            # só na primeira vez (gera o ./gradlew)
 
 Mobile first: o app abre andando em primeira pessoa, com controles por toque.
 
-- **Arrastar o dedo** fora dos controles vira a câmera (olhar).
-- **Joystick** no canto esquerdo anda/voa na direção da câmera (analógico: meia
-  inclinação = meia velocidade).
-- **Botões** à direita: `Voar`/`Andar` alterna os modos; `Pular`/`Subir` e
-  `Abaixar`/`Descer` (andando abaixa a câmera e desacelera; voando sobe/desce).
-- **Editor** (botão no alto à direita) abre o painel na **metade inferior**,
-  com o mostrador na metade de cima:
-  - aba **Mundo**: sliders de todos os parâmetros do gerador (os mesmos do
-    launcher, agrupados), `Aplicar e gerar mundo` regera o mundo em segundo
-    plano com o novo tuning (`tuning::replace`), e `Voltar aos padrões`;
-  - aba **Natureza**: espécie e idade da planta; o preview 3D gira sozinho.
+| controle | onde | o que faz |
+|---|---|---|
+| arrastar o dedo | fora dos controles | vira a câmera (olhar) |
+| joystick | canto esquerdo | anda/voa na direção da câmera (analógico: meia inclinação = meia velocidade) |
+| `Voar`/`Andar` | direita, em cima | alterna entre voar (livre) e andar (colide com o chão) |
+| `Pular`/`Subir` | direita, embaixo | andando pula; voando sobe (segurando) |
+| `Abaixar`/`Descer` | direita, embaixo | andando abaixa a câmera e desacelera; voando desce |
+| `Editor` | alto à direita | abre o editor na metade inferior |
+
+No editor, o **mostrador fica na metade de cima** e o painel na de baixo:
+
+- aba **Mundo**: sliders de todos os parâmetros do gerador (os mesmos do
+  launcher, agrupados por seção), `Aplicar e gerar mundo` (regera em segundo
+  plano com o novo tuning via `tuning::replace`) e `Voltar aos padrões`;
+- aba **Natureza**: espécie e idade da planta; o preview 3D gira sozinho.
 
 Os widgets são do **egui** (`egui` + `egui-winit`): o egui cuida de layout,
 texto e sliders. O desenho é nosso (`src/egui_painter.rs` + `src/egui.wgsl`),
@@ -314,10 +323,10 @@ gera APK, mesmo com a `main` já corrigida. O job `release` baixa os artefatos,
 lista o que veio, falha se não houver `.jar` **e** `.apk` e usa
 `fail_on_unmatched_files`, para uma release incompleta não passar em silêncio.
 
-Estado atual do scaffold: janela/surface, ciclo de vida da Activity e o render
-do mundo já entram pelo mesmo `App`; entrada por toque, conexão com o servidor
-Temenanki e otimização de geometria para celular (tufos instanciados) ainda
-faltam.
+Estado atual: janela/surface, ciclo de vida da Activity, render do mundo,
+HUD de toque e editor (mundo + natureza) entram pelo mesmo `App`. Ainda faltam
+a conexão com o servidor Temenanki no celular, LOD de props e salvar o tuning.
+O detalhe da arquitetura mobile está em [`docs-mobile.md`](docs-mobile.md).
 
 ## Launcher (`launcher/`, Java 17+)
 
@@ -369,6 +378,24 @@ interface.
 - [Gabicnt](https://github.com/Gabicnt) — direção artística e QA
 
 O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
+
+## Não lançado - interface mobile (Android)
+
+- **Mobile first**: HUD por toque no app Android - joystick analógico, arrastar
+  para virar a câmera e botões `Voar`/`Andar`, `Pular`/`Subir`,
+  `Abaixar`/`Descer`. No modo jogo os toques vêm do winit (vários dedos ao mesmo
+  tempo); no editor vão para o egui.
+- **Editor** na metade inferior da tela, com o mostrador na metade de cima:
+  sliders de todo o tuning do mundo (aplica e regera em segundo plano) e o
+  editor de natureza (espécie/idade com preview 3D da planta).
+- **egui** como dependência da interface (`egui` + `egui-winit`); o desenho é
+  próprio (`src/egui_painter.rs` + `src/egui.wgsl`) porque o `egui-wgpu` oficial
+  ainda exige o wgpu 30 e o projeto usa o 31.
+- `tuning::replace` troca os parâmetros em uso sem reiniciar (ponteiro atômico,
+  valor anterior nunca liberado).
+- `render_rect` (viewport) para o mostrador e `set_plant`/`render_plant` para o
+  preview da planta reaproveitando o pipeline do terreno.
+- Detalhes em [`docs-mobile.md`](docs-mobile.md).
 
 ## v1.2.1 - Android e folhagem instanciada
 
