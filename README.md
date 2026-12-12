@@ -5,7 +5,7 @@ com interface mobile em egui) + launcher em Java para testar o Enki. Nasceu
 como o `worldgen` do Temenanki e hoje é um projeto próprio.
 Sem assets: heightmap, água e cores saem só de matemática (hash/Perlin).
 
-Versão estável: **1.2.1** ([versionamento semântico](https://semver.org/lang/pt-BR/)).
+Versão estável: **1.2.2** ([versionamento semântico](https://semver.org/lang/pt-BR/)).
 
 Mundo padrão: **disco de terra de ~28,96 km de lado**, 1500² células de geração
 (~19 m/célula). A malha 3D é feita em **chunks com LOD**, só dos trechos que a
@@ -379,7 +379,7 @@ interface.
 
 O projeto segue [versionamento semântico](https://semver.org/lang/pt-BR/).
 
-## Não lançado - interface mobile (Android)
+## v1.2.2 - interface mobile (Android)
 
 - **Mobile first**: HUD por toque no app Android - joystick analógico, arrastar
   para virar a câmera e botões `Voar`/`Andar`, `Pular`/`Subir`,
