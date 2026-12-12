@@ -60,6 +60,8 @@ pub struct Hud {
     pub down: bool,
     /// pediu para alternar andar/voar (consumido pelo app)
     pub toggle_walk: bool,
+    /// multiplicador de velocidade do movimento (o app usa em andar/voar)
+    pub speed: f32,
 
     // geometria em pontos, do último quadro (para os toques)
     joy_center: Pos2,
@@ -130,6 +132,8 @@ impl Hud {
             jump_edge: false,
             down: false,
             toggle_walk: false,
+            // o mundo do celular tem células grandes: 5x é o mínimo confortável
+            speed: 5.0,
             joy_center: Pos2::ZERO,
             joy_radius: 80.0,
             btn_fly: Rect::NOTHING,
@@ -323,6 +327,11 @@ impl Hud {
                         }
                     });
                 });
+                ui.add(
+                    egui::Slider::new(&mut self.speed, 0.5..=20.0)
+                        .text("velocidade")
+                        .suffix("x"),
+                );
                 ui.separator();
                 egui::ScrollArea::vertical().show(ui, |ui| match self.tab {
                     Tab::World => self.world_tab(ui, actions),

@@ -57,6 +57,8 @@ Metade de cima = mostrador (o render 3D), metade de baixo = painel do egui:
 - **Mundo**: cada grupo de parâmetros (`tuning::specs()`) vira uma seção
   recolhível com um slider por chave. Botões `Aplicar e gerar mundo` e
   `Voltar aos padrões`.
+- Acima das abas, o slider **velocidade** (0,5x..20x, padrão 5x) multiplica a
+  velocidade de andar e voar; o joystick continua analógico.
 - **Natureza**: seletor de espécie (só plantas, sem animais), slider de idade
   (1..120 anos) e o texto com altura/triângulos da última planta gerada.
 
@@ -97,7 +99,9 @@ Solução: usar só `egui` (widgets, layout, texto, sliders) + `egui-winit`
 (eventos) e escrever o desenho em cima do wgpu que o Enki já tem.
 
 O `egui-winit` é dependência **só do Android** (o HUD só compila lá), com
-`default-features = false` (sem clipboard/links).
+`default-features = false` (sem clipboard/links). O `egui` precisa da feature
+`default_fonts`: as features padrão dele são vazias e sem fonte todo caractere
+vira `.notdef` (retângulo).
 
 ### O painter (`src/egui_painter.rs`)
 
@@ -161,6 +165,11 @@ cd android && ./gradlew assembleDebug
 
 # logcat do aparelho
 adb logcat -s enki RustStdoutStderr
+
+# o painter sozinho, sem aparelho: desenha uma UI de exemplo num alvo
+# offscreen e grava /tmp/opencode/egui_paint.ppm (PPP=2.75 simula a densidade
+# do celular, LINEAR=1 um alvo sem sRGB, ATLAS=1 grava o atlas da fonte)
+cargo run --release --example egui_paint
 ```
 
 Teste visual em aparelho/emulador: joystick andando nas quatro direções,
@@ -185,6 +194,8 @@ mudar espécie/idade.
   toque (só o auto-giro da planta).
 - Sliders têm faixa heurística `0..2×padrão` (o slider não alcança valores
   negativos nem muito além do padrão); o tuning não é salvo entre execuções.
+- O slider de velocidade vale no quadro seguinte (a UI roda depois do
+  movimento).
 - O mundo no Android é gerado inteiro em memória (256 células), sem streaming
   e sem cache em disco; a conexão com o servidor Temenanki ainda não existe no
   celular.

@@ -1027,6 +1027,10 @@ impl ApplicationHandler for App {
                 }
 
                 // entrada combinada: teclado + HUD de toque
+                #[cfg(target_os = "android")]
+                if let Some(h) = &self.hud {
+                    self.speed_mult = h.speed;
+                }
                 let mut axes = [0.0f32; 2];
                 if self.keys.contains(&KeyCode::KeyW) {
                     axes[1] += 1.0;

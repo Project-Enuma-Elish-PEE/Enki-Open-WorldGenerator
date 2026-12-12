@@ -311,6 +311,14 @@ porque o `egui-wgpu` oficial ainda depende do wgpu 30 e o Enki usa o 31. No
 modo jogo o egui só desenha: os toques são lidos do winit, já que o egui tem um
 único ponteiro e o jogo precisa do joystick e do arrasto ao mesmo tempo.
 
+A velocidade do movimento é ajustável no editor (slider `velocidade`, 0,5x a
+20x, padrão 5x no celular): vale para andar e voar, e o joystick continua
+analógico (meia inclinação = meia velocidade).
+
+Pegadinha das fontes: no egui 0.38 as features padrão são vazias e as fontes
+embutidas só entram com `default_fonts`. Sem ela todo caractere vira uma caixa
+(.notdef) - por isso a dependência pede `features = ["bytemuck", "default_fonts"]`.
+
 O `cargo ndk` compila **só a lib** (`--lib`): no Android não existe `main()`, e
 o binário do desktop não é construído para o alvo. O workflow `build.yml` tem
 o job `android`: em qualquer push ele gera o APK como artefato do Actions, e
