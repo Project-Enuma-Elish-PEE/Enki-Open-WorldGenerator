@@ -1102,6 +1102,13 @@ impl ApplicationHandler for App {
                     None
                 };
 
+                // a orientação segue o modo: jogo em paisagem, editor em retrato
+                #[cfg(target_os = "android")]
+                if let Some(open) = self.hud.as_mut().and_then(|h| h.editor_changed()) {
+                    use winit::platform::android::ActiveEventLoopExtAndroid;
+                    set_orientation(ev.android_app(), !open);
+                }
+
                 #[cfg(target_os = "android")]
                 let (editor, nature) =
                     self.hud.as_ref().map(|h| (h.editor, h.plant_preview())).unwrap_or((false, false));
@@ -1184,6 +1191,36 @@ impl ApplicationHandler for App {
 }
 
 // ------------------------------------------------------------------ Android
+/// Trava a tela em paisagem (jogo) ou retrato (editor) pela `Activity`.
+///
+/// O manifest já pede paisagem; aqui a orientação é trocada em runtime quando o
+/// editor abre/fecha. O `configChanges` do manifest trata a rotação sem recriar
+/// a activity, então o estado do app (mundo, planta, sliders) continua.
+#[cfg(target_os = "android")]
+fn set_orientation(app: &winit::platform::android::activity::AndroidApp, landscape: bool) {
+    use jni::objects::{Global, JObject, JValue};
+    use jni::{jni_sig, jni_str, JavaVM};
+    // ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE = 6, SENSOR_PORTRAIT = 7
+    let o = if landscape { 6 } else { 7 };
+    // SAFETY: a VM e a Activity vêm da android-activity e vivem enquanto o app
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let r = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        let raw = app.activity_as_ptr() as jni::sys::jobject;
+        // SAFETY: global ref da Activity, válido enquanto o app existir
+        let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
+        env.call_method(
+            &*activity,
+            jni_str!("setRequestedOrientation"),
+            jni_sig!("(I)V"),
+            &[JValue::Int(o)],
+        )?;
+        Ok(())
+    });
+    if let Err(e) = r {
+        eprintln!("[android] não consegui trocar a orientação: {e}");
+    }
+}
+
 /// Opções do app Android: mundo menor (celular) e sem streaming por enquanto.
 #[cfg(target_os = "android")]
 fn mobile_opts() -> Opts {

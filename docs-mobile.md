@@ -19,6 +19,7 @@ primeira pessoa e todos os controles são por toque.
 | `src/render.rs` | `render_rect` (viewport) e `set_plant`/`render_plant` (preview da planta) |
 | `src/terrain/tuning.rs` | `replace`: troca o tuning em uso sem reiniciar o processo |
 | `android/` | projeto Gradle (manifest, `cargo ndk`, empacotamento do `.so`) |
+| `examples/egui_paint.rs` | desenha uma UI do egui offscreen para conferir o painter/fonte sem aparelho |
 
 O módulo `hud` só existe no alvo Android (`#[cfg(target_os = "android")]`): o
 desktop continua com teclado e mouse.
@@ -27,6 +28,20 @@ desktop continua com teclado e mouse.
 
 Tudo é calculado em **pontos** (pixels físicos / `pixels_per_point`) a partir do
 tamanho da tela, então escala com a densidade e a resolução do aparelho.
+
+Orientação:
+
+- **jogo**: paisagem, travada (`sensorLandscape` no manifest; em runtime
+  `SCREEN_ORIENTATION_SENSOR_LANDSCAPE`);
+- **editor**: retrato (`SCREEN_ORIENTATION_SENSOR_PORTRAIT`), com o esquema
+  metade-metade (mostrador em cima, painel embaixo).
+
+A troca acontece quando o editor abre/fecha (`Hud::editor_changed` →
+`set_orientation` em `app.rs`, que chama `Activity.setRequestedOrientation` por
+JNI). O `configChanges` do manifest inclui `orientation|screenSize|screenLayout`,
+então a rotação não recria a activity: o app só recebe `Resized` e reconfigura a
+superfície. Por isso o estado (mundo gerado, planta do preview, rascunho dos
+sliders) sobrevive à troca.
 
 ### Modo jogo (editor fechado)
 

@@ -510,6 +510,7 @@ dependencies = [
  "egui",
  "egui-winit",
  "image",
+ "jni",
  "log",
  "pollster",
  "wgpu",

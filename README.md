@@ -267,7 +267,7 @@ Estrutura:
 - `android/` - projeto Gradle: `app/build.gradle.kts` roda `cargo ndk` e copia
   `libenki.so` para `jniLibs/`; `AndroidManifest.xml` declara a `NativeActivity`
   (`android.app.lib_name = enki`), a permissão de Internet (cliente TCP) e a
-  orientação paisagem (`sensorLandscape`).
+  orientação paisagem inicial (`sensorLandscape`).
 
 Pré-requisitos (uma vez):
 
@@ -297,6 +297,12 @@ Mobile first: o app abre andando em primeira pessoa, com controles por toque.
 | `Pular`/`Subir` | direita, embaixo | andando pula; voando sobe (segurando) |
 | `Abaixar`/`Descer` | direita, embaixo | andando abaixa a câmera e desacelera; voando desce |
 | `Editor` | alto à direita | abre o editor na metade inferior |
+
+Orientação: o **jogo roda travado em paisagem**; ao abrir o editor a tela **gira
+para retrato** (metade de cima = mostrador, metade de baixo = painel) e volta
+para paisagem ao fechar. A troca é feita em runtime por
+`Activity.setRequestedOrientation` (JNI), e o `configChanges` do manifest trata a
+rotação sem recriar a activity - o mundo, a planta e os sliders continuam.
 
 No editor, o **mostrador fica na metade de cima** e o painel na de baixo:
 

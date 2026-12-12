@@ -47,6 +47,8 @@ pub struct Hud {
     ppp: f32,
     /// editor aberto (ocupa a metade inferior)
     pub editor: bool,
+    /// estado do editor visto pelo app na última consulta
+    editor_seen: bool,
     tab: Tab,
 
     // ---- HUD do jogo ----
@@ -126,6 +128,7 @@ impl Hud {
             painter,
             ppp: window.scale_factor() as f32,
             editor: false,
+            editor_seen: false,
             tab: Tab::World,
             joy: [0.0; 2],
             jump: false,
@@ -165,6 +168,14 @@ impl Hud {
     /// O mostrador da metade de cima deve mostrar a planta (aba Natureza)?
     pub fn plant_preview(&self) -> bool {
         self.editor && self.tab == Tab::Nature
+    }
+
+    /// Se o editor abriu/fechou desde a última consulta, devolve o estado atual
+    /// (o app troca a orientação da tela: jogo em paisagem, editor em retrato).
+    pub fn editor_changed(&mut self) -> Option<bool> {
+        let changed = self.editor != self.editor_seen;
+        self.editor_seen = self.editor;
+        changed.then_some(self.editor)
     }
 
     /// Repassa um evento do winit ao egui (só no editor, onde há widgets).

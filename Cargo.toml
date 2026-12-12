@@ -26,6 +26,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [target.'cfg(target_os = "android")'.dependencies]
 # traduz os eventos do winit (toque, teclado) para o egui
 egui-winit = { version = "0.38", optional = true, default-features = false }
+# chamada JNI para a orientação da tela (já vem pelo winit/android-activity)
+jni = "0.22"
 android_logger = "0.14"
 log = "0.4"
 
