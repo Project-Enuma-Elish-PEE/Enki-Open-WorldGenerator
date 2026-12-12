@@ -98,6 +98,7 @@ pub(super) fn insolation_scalar(
 /// Backend escalar (sem SIMD e sem GPU).
 pub struct Cpu;
 
+/// Instância única do backend escalar.
 pub static CPU: Cpu = Cpu;
 
 impl TerrainGenerator for Cpu {

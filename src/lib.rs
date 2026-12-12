@@ -4,6 +4,9 @@
 //! O alvo `cdylib` exporta uma ABI C mínima (ver `native.rs`), consumida pelo
 //! Java via FFM (`java.lang.foreign`).
 
+// documentação é parte do contrato público: nada público sem doc
+#![warn(missing_docs)]
+
 #[cfg(feature = "render")]
 pub mod app;
 pub mod client;

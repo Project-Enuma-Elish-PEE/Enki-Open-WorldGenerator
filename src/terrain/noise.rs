@@ -12,20 +12,26 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 #[inline]
+/// Smoothstep de Hermite: 0 até `e0`, 1 a partir de `e1`, suave no meio.
 pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 #[inline]
+/// Prende `x` no intervalo 0..1.
 pub fn clamp01(x: f32) -> f32 {
     x.clamp(0.0, 1.0)
 }
 
 #[derive(Clone, Copy)]
+/// Parâmetros de fBm (fractal brownian motion).
 pub struct Fbm {
+    /// Número de oitavas somadas.
     pub octaves: u32,
+    /// Fator de frequência entre oitavas (2 = dobra a frequência).
     pub lacunarity: f32,
+    /// Amplitude de cada oitava em relação à anterior.
     pub gain: f32,
 }
 
@@ -35,11 +41,13 @@ impl Default for Fbm {
     }
 }
 
+/// Ruído de gradiente determinístico por seed (Perlin 2D e variantes).
 pub struct Noise {
     seed: u32,
 }
 
 impl Noise {
+    /// Cria o ruído com a `seed` dada: mesma seed, mesmo resultado.
     pub fn new(seed: u32) -> Self {
         Self { seed }
     }
@@ -67,6 +75,7 @@ impl Noise {
     }
 
     /// Perlin 2D, saída ~[-1, 1]
+    /// Perlin 2D, em `-1..1`.
     pub fn perlin(&self, x: f32, y: f32) -> f32 {
         let xf = x.floor();
         let yf = y.floor();
@@ -83,6 +92,7 @@ impl Noise {
     }
 
     /// fBm clássico, saída ~[-1, 1]
+    /// Soma de oitavas de Perlin, normalizada para `-1..1`.
     pub fn fbm(&self, x: f32, y: f32, f: Fbm) -> f32 {
         let mut amp = 1.0;
         let mut freq = 1.0;
@@ -99,6 +109,7 @@ impl Noise {
 
     /// Ridged multifractal: sum 1/2^i * (1 - |noise|)^2  -> 0..1
     /// Vales suaves do Perlin viram cristas afiadas.
+    /// Multifractal *ridged*: cristas afiadas (`1 - |perlin|`) somadas por oitava.
     pub fn ridged(&self, x: f32, y: f32, f: Fbm) -> f32 {
         let mut amp = 1.0;
         let mut freq = 1.0;
@@ -115,6 +126,7 @@ impl Noise {
     }
 
     /// Domain warping: distorce a coordenada com outro ruído.
+    /// Domain warp: deslocamento `(dx, dy)` para distorcer as coordenadas.
     pub fn warp(&self, x: f32, y: f32, freq: f32, strength: f32) -> (f32, f32) {
         let f = Fbm { octaves: 3, lacunarity: 2.0, gain: 0.707 }; // H=0.5 (warp)
         let qx = self.fbm(x * freq, y * freq, f);
@@ -123,6 +135,7 @@ impl Noise {
     }
 
     /// valor 0..1
+    /// fBm reescalado para `0..1`.
     pub fn unit(&self, x: f32, y: f32, f: Fbm) -> f32 {
         self.fbm(x, y, f) * 0.5 + 0.5
     }

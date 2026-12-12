@@ -32,13 +32,17 @@ pub use shape::Shape;
 use tectonics::{build_tectonics, fault_effect, make_faults};
 use util::{par_rows, progress};
 
+/// Parâmetros de geração do mundo.
 pub struct Params {
+    /// Seed do mundo.
     pub seed: u32,
+    /// Lado da grade em células.
     pub n: usize,
     /// tamanho lateral do mundo em metros
     pub world: f32,
     /// nível do mar (metros)
     pub sea: f32,
+    /// Gotas de erosão hidráulica (0 = automático).
     pub droplets: u32,
     /// multiplicador de densidade de rios (1 = padrão; >1 = mais rios)
     pub river: f32,
@@ -72,11 +76,16 @@ impl Default for Params {
     }
 }
 
+/// Mundo gerado: grade `n×n` de campos por célula.
 #[allow(dead_code)] // campos extras ficam disponíveis para render/IA
 pub struct World {
+    /// Lado da grade em células.
     pub n: usize,
+    /// Tamanho lateral do mundo em metros.
     pub world: f32,
+    /// Nível do mar em metros.
     pub sea: f32,
+    /// Altura do terreno por célula (m).
     pub height: Vec<f32>,
     /// nível da superfície de água por célula (mar, rio ou lago)
     pub water: Vec<f32>,
@@ -84,18 +93,22 @@ pub struct World {
     pub river: Vec<f32>,
     /// temperatura 0..1, já descontada a altitude
     pub temp: Vec<f32>,
+    /// umidade 0..1
     pub humid: Vec<f32>,
+    /// cor RGB por célula (para os mapas)
     pub color: Vec<[u8; 3]>,
     /// 1 = dentro da forma do mundo, 0 = fora (recortado: sem terreno)
     pub mask: Vec<u8>,
 }
 
 impl World {
+    /// Índice linear da célula `(i, j)`.
     #[inline]
     pub fn idx(&self, i: usize, j: usize) -> usize {
         j * self.n + i
     }
 
+    /// Tamanho da célula em metros.
     #[inline]
     pub fn cell_size(&self) -> f32 {
         self.world / (self.n as f32 - 1.0)
@@ -107,6 +120,7 @@ impl World {
         (i as f32 * self.cell_size(), j as f32 * self.cell_size())
     }
 
+    /// Altura do terreno na célula `(i, j)`.
     #[inline]
     pub fn height_at(&self, i: usize, j: usize) -> f32 {
         self.height[self.idx(i, j)]
@@ -154,6 +168,7 @@ impl World {
         (dx * dx + dz * dz).sqrt()
     }
 
+    /// Normal da superfície na célula `(i, j)`.
     pub fn normal(&self, i: usize, j: usize) -> [f32; 3] {
         let (dx, dz) = self.grad(i, j);
         let inv = 1.0 / (dx * dx + 1.0 + dz * dz).sqrt();
@@ -161,6 +176,7 @@ impl World {
     }
 }
 
+/// Gera um mundo completo a partir dos parâmetros (determinístico por seed).
 #[allow(unused_assignments)]
 pub fn generate(p: &Params) -> World {
     let n = p.n;
@@ -186,7 +202,7 @@ pub fn generate(p: &Params) -> World {
             }
         };
     }
-    let tect = build_tectonics(&p, &prov, &noise);
+    let tect = build_tectonics(p, &prov, &noise);
     let faults = make_faults(p.seed, world);
 
     // ---- 1. relevo base + clima base (paralelo) ----

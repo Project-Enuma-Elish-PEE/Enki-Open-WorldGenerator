@@ -1,3 +1,13 @@
+//! O app completo (desktop e Android): CLI, mundo (geração, cache, streaming),
+//! câmera, render 3D e cliente do servidor Temenanki.
+//!
+//! No desktop o ponto de entrada é `main`; no Android é `android_main`,
+//! chamado pela `NativeActivity` (ver `android/`).
+//!
+//! No Android só o caminho da `NativeActivity` é alcançável: a CLI do desktop
+//! (`parse`, `run`, `shot`, `plant`...) continua compilada, mas sem uso.
+#![cfg_attr(target_os = "android", allow(dead_code))]
+
 use crate::{client, maps, persist, render, terrain};
 use render::{Camera, Renderer};
 use std::collections::HashSet;
@@ -378,8 +388,6 @@ fn overview_cam(world_size: f32, hmax: f32) -> Camera {
     Camera { eye, yaw: d[0].atan2(-d[2]), pitch: (d[1] / len).asin(), fov: 62f32.to_radians() }
 }
 
-/// procura, em anéis a partir do centro, um ponto seco, baixo e plano para nascer
-
 // ---------------------------------------------------------------- shot
 fn shot(world: Arc<terrain::World>, o: &Opts, props: Vec<render::PropInst>) {
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -436,7 +444,7 @@ fn shot(world: Arc<terrain::World>, o: &Opts, props: Vec<render::PropInst>) {
 
     // wgpu exige bytes_per_row multiplo de 256; arredonda e usa o passo
     // alinhado também na leitura dos pixels
-    let bpr = ((w * 4 + 255) / 256) * 256;
+    let bpr = (w * 4).div_ceil(256) * 256;
     let buf = r.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("read"),
         size: (bpr * h) as u64,
@@ -713,8 +721,8 @@ impl App {
             let step = spd * dt;
             mv = [mv[0] / len, mv[1] / len];
             // um eixo por vez: encostar numa encosta íngreme desliza em vez de travar
-            for axis in 0..2 {
-                let d = mv[axis] * step;
+            for (axis, m) in mv.iter().enumerate() {
+                let d = m * step;
                 if d == 0.0 {
                     continue;
                 }

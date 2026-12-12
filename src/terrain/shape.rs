@@ -5,15 +5,22 @@
 use super::Params;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Forma do contorno do mundo.
 pub enum Shape {
+    /// Disco (o padrão).
     Disk,
+    /// Quadrado.
     Square,
+    /// Retângulo (usa `aspect`).
     Rect,
+    /// Elipse (usa `aspect`).
     Ellipse,
+    /// Polígono regular arredondado (usa `sides` e `round`).
     Polygon,
 }
 
 impl Shape {
+    /// Lê a forma pelo nome (português ou inglês); `None` se desconhecida.
     pub fn parse(s: &str) -> Option<Shape> {
         Some(match s.trim().to_ascii_lowercase().as_str() {
             "disco" | "disk" | "circulo" | "círculo" => Shape::Disk,
@@ -25,6 +32,7 @@ impl Shape {
         })
     }
 
+    /// Nome canônico em português.
     pub fn name(self) -> &'static str {
         match self {
             Shape::Disk => "disco",
@@ -35,10 +43,12 @@ impl Shape {
         }
     }
 
+    /// Código numérico estável (entra na chave do cache e na ABI).
     pub fn code(self) -> u32 {
         self as u32
     }
 
+    /// Reconstrói a forma a partir do código (desconhecido vira disco).
     pub fn from_code(c: u32) -> Shape {
         match c {
             1 => Shape::Square,
@@ -84,6 +94,8 @@ pub fn distance(cx: f32, cy: f32, shape: Shape, aspect: f32, sides: u32, round: 
 }
 
 /// Distância para os parâmetros do mundo.
+/// Distância normalizada do ponto `(fx, fy)` (frações 0..1) à borda da forma
+/// dos parâmetros.
 pub fn dist_at(fx: f32, fy: f32, p: &Params) -> f32 {
     distance(fx - 0.5, fy - 0.5, p.shape, p.aspect, p.sides, p.round)
 }

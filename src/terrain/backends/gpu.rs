@@ -338,7 +338,7 @@ async fn run(spec: &ClimateSpec) -> Option<(Vec<f32>, Vec<f32>, Vec<f32>, String
         });
         cp.set_pipeline(&pipeline);
         cp.set_bind_group(0, &bind, &[]);
-        let g = ((spec.n as u32) + 7) / 8;
+        let g = (spec.n as u32).div_ceil(8);
         cp.dispatch_workgroups(g, g, 1);
     }
     queue.submit([enc.finish()]);
@@ -378,11 +378,11 @@ async fn run(spec: &ClimateSpec) -> Option<(Vec<f32>, Vec<f32>, Vec<f32>, String
     // distância ao centro e combinação no CPU (mesmos bits do escalar)
     let inv = 1.0 / (spec.n as f32 - 1.0);
     let mut d = Vec::with_capacity(nn);
-    for k in 0..nn {
+    for (k, wk) in w.iter().enumerate().take(nn) {
         let fx = (k % spec.n) as f32 * inv;
         let fy = (k / spec.n) as f32 * inv;
         let dist = super::super::shape::distance(fx - 0.5, fy - 0.5, spec.shape, spec.aspect, spec.sides, spec.round);
-        d.push(dist * spec.disc_scale + spec.coast_wobble * w[k]);
+        d.push(dist * spec.disc_scale + spec.coast_wobble * wk);
     }
     Some((t, h, d, info.name))
 }
@@ -459,6 +459,7 @@ fn verify(spec: &ClimateSpec, t: &[f32], h: &[f32], d: &[f32]) -> [bool; 3] {
 
 /// Backend com compute de GPU no clima, delegando os kernels ao CPU/SIMD.
 pub struct Gpu {
+    /// Backend (CPU/SIMD) usado nos kernels que não rodam na GPU.
     pub kernels: &'static dyn TerrainGenerator,
 }
 

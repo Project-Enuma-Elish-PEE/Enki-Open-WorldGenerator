@@ -50,7 +50,7 @@ pub(crate) fn hash01(k: u32) -> f32 {
 /// Roda `f(linha, fatia_da_linha)` em várias threads, por blocos de linhas.
 pub(crate) fn par_rows<T: Send>(out: &mut [T], n: usize, f: impl Fn(usize, &mut [T]) + Sync) {
     let threads = thread::available_parallelism().map_or(1, |v| v.get()).max(1);
-    let rows = (n + threads - 1) / threads;
+    let rows = n.div_ceil(threads);
     thread::scope(|s| {
         for (c, chunk) in out.chunks_mut(rows * n).enumerate() {
             let f = &f;

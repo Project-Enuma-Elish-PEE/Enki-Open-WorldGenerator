@@ -13,11 +13,15 @@ use super::noise::Fbm;
 
 /// Um parâmetro ajustável, como o launcher o vê.
 pub struct Spec {
+    /// Chave usada em `--set chave=valor`.
     pub key: &'static str,
+    /// Grupo na interface do launcher.
     pub group: &'static str,
+    /// Tipo do valor (`f32`, `u32`, `usize`...).
     pub kind: &'static str,
 }
 
+/// Todos os parâmetros ajustáveis do gerador.
 #[derive(Clone)]
 pub struct Tuning {
     /// área mínima de drenagem para uma célula virar rio, como FRAÇÃO da área do
@@ -38,6 +42,7 @@ pub struct Tuning {
     pub flex_d: f32,
     /// Δρ entre manto e crosta [kg/m³]
     pub flex_drho: f32,
+    /// Gravidade [m/s²].
     pub grav: f32,
     /// grade grossa onde a equação de Euler-Bernoulli é resolvida no domínio de Fourier
     pub flex_grid: usize,
@@ -45,22 +50,31 @@ pub struct Tuning {
     pub flex_gain: f32,
     /// dz/dt = U(x,y) - k·z : decaimento k e número de passos
     pub uplift_k: f32,
+    /// Passos do soerguimento tectônico.
     pub uplift_steps: u32,
+    /// Ganho do soerguimento aplicado à flexura.
     pub uplift_gain: f32,
     /// falhas: deslocamento em degrau + ruído 1D e domain warp severo
     pub fault_count: usize,
+    /// Meia-largura do degrau da falha (células).
     pub fault_w_cells: f32,
+    /// Meia-largura da faixa de perturbação da falha (m).
     pub fault_band_m: f32,
+    /// Amplitude do domain warp severo nas falhas (m).
     pub fault_warp_m: f32,
     /// Stream Power Law: E = K A^m S^n (A em km², S em m/m)
     pub spl_k: f32,
+    /// Expoente da área no stream power (m).
     pub spl_m: f32,
+    /// Expoente da inclinação no stream power (n).
     pub spl_n: f32,
+    /// Iterações do stream power.
     pub spl_iters: u32,
     /// difusão não-linear: D = D0 + Ds·smoothstep(ângulo de repouso, ...)
     pub diff_iters: u32,
     /// capacidade de transporte C = max(-Δh, ε)·v·w·Kc
     pub kc: f32,
+    /// Inclinação mínima nos denominadores (evita divisão por zero).
     pub eps_slope: f32,
     /// largura do pincel da erosão hidráulica (m)
     pub brush_m: f32,
@@ -81,22 +95,32 @@ pub struct Tuning {
     pub rain_mm_yr: f32,
     /// Lei de Hack: L = HACK_C · A^HACK_H (A em km², L em km)
     pub hack_h: f32,
+    /// Coeficiente da lei de Hack (comprimento do canal).
     pub hack_c: f32,
     /// gradiente adiabático 6,5 °C/km, expresso em temperatura normalizada (0..1)
     pub lapse_c_m: f32,
+    /// Faixa de temperatura (°C) que mapeia para 0..1.
     pub t_span_c: f32,
     /// vento predominante (direção de onde vem a umidade) e balanço q = E - P
     pub wind_x: f32,
+    /// Componente Z do vento predominante.
     pub wind_z: f32,
+    /// Fator de precipitação orográfica.
     pub oro_p: f32,
+    /// Fração de umidade evaporada a barlavento.
     pub oro_evap: f32,
+    /// Conversão da precipitação em umidade local.
     pub oro_humid: f32,
     /// expoente de Hurst H: gain = lacunarity^-H
     /// H≈0.8 montanhas suaves, H=0.5 gaussiano, H<0.5 muito rugoso
     pub h_gain_base: f32,
+    /// Ganho de Hurst das montanhas.
     pub h_gain_mtn: f32,
+    /// Ganho de Hurst do domain warp.
     pub h_gain_warp: f32,
+    /// Ganho de Hurst do detalhe fino.
     pub h_gain_detail: f32,
+    /// Ganho de Hurst das colinas.
     pub h_gain_hill: f32,
     /// células entre amostras de natureza/animais
     pub scatter_stride: usize,
@@ -108,14 +132,23 @@ pub struct Tuning {
     pub scatter_grove: f32,
     /// multiplicador global do tamanho dos props (1 = altura real da espécie)
     pub scatter_size: f32,
+    /// Escala do disco de continente.
     pub disc_scale: f32,
+    /// Amplitude do ruído que deforma a costa.
     pub coast_wobble: f32,
+    /// Distância normalizada onde o continente já está todo dentro (smoothstep).
     pub coast_in: f32,
+    /// Distância normalizada da borda, onde começa a transição para fora.
     pub coast_out: f32,
+    /// Altura mínima do aro perto da borda.
     pub rim_min: f32,
+    /// Altura do terreno fora da forma do mundo.
     pub outside_h: f32,
+    /// Altura abaixo da qual o terreno é planície (critério de lago).
     pub plain_h: f32,
+    /// Altura acima da qual um lago conta como alpino.
     pub lake_alpine_h: f32,
+    /// Fração de lagos de planície mantidos (os demais viram planície).
     pub lake_plain_keep: f32,
     /// menor comprimento de onda de relevo = DETAIL_CELLS células (Nyquist)
     pub detail_cells: f32,
@@ -123,7 +156,9 @@ pub struct Tuning {
     pub lake_min_m2: f32,
     /// profundidade máxima (m) para uma bacia virar lago em vez de planície
     pub lake_max_depth: f32,
+    /// Área máxima de um lago alpino (m²).
     pub lake_max_alpine_m2: f32,
+    /// Área máxima de um lago de planície (m²).
     pub lake_max_plain_m2: f32,
 }
 

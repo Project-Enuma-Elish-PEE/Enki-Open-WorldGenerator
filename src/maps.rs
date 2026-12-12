@@ -6,6 +6,7 @@ use crate::terrain::{Params, World};
 use std::io::Write;
 use std::path::Path;
 
+/// Grava uma imagem PPM (P6, RGB) em `path`, criando a pasta se preciso.
 pub fn write_ppm(path: &str, w: usize, h: usize, rgb: &[u8]) -> std::io::Result<()> {
     if let Some(pos) = path.rfind('/') {
         let _ = std::fs::create_dir_all(&path[..pos]);
@@ -16,6 +17,7 @@ pub fn write_ppm(path: &str, w: usize, h: usize, rgb: &[u8]) -> std::io::Result<
     Ok(())
 }
 
+/// Grava os mapas 2D do mundo (biomas, relevo, água, ...) em PPM em `out`.
 pub fn dump_maps(
     w: &World,
     p: &Params,
@@ -71,9 +73,9 @@ pub fn dump_maps(
     write_ppm(&format!("{out}/relevo.ppm"), n, n, &relief).unwrap();
 
     let (mut hmin, mut hmax) = (f32::MAX, f32::MIN);
-    for k in 0..n * n {
-        hmin = hmin.min(w.height[k]);
-        hmax = hmax.max(w.height[k]);
+    for &h in &w.height {
+        hmin = hmin.min(h);
+        hmax = hmax.max(h);
     }
     let mut mask = Vec::with_capacity(n * n * 3);
     for k in 0..n * n {

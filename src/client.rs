@@ -22,6 +22,7 @@ pub struct WorldInfo {
     pub n: usize,
     /// lado do mundo em metros
     pub world: f32,
+    /// nível do mar (metros)
     pub sea: f32,
     /// células por lado de um chunk (passo 1)
     pub chunk: usize,
@@ -32,30 +33,49 @@ pub struct WorldInfo {
 /// Prop recebido do servidor (coordenadas do mundo completo).
 #[derive(Clone, Copy, Debug)]
 pub struct WireProp {
+    /// Índice da espécie (ver `scatter::SPECIES`).
     pub species: u16,
+    /// Posição X no mundo completo (metros).
     pub x: f32,
+    /// Altura Y (metros).
     pub y: f32,
+    /// Posição Z (metros).
     pub z: f32,
+    /// Escala em relação ao modelo base.
     pub scale: f32,
+    /// Rotação em torno do eixo Y (radianos).
     pub rot: f32,
 }
 
 /// Região baixada: mundo local + metadados + props.
 pub struct Fetched {
+    /// Mundo local da região (já recortado para a área pedida).
     pub world: World,
+    /// Metadados da região.
     pub info: RegionInfo,
+    /// Props dentro da região.
     pub props: Vec<WireProp>,
 }
 
+/// Chunk de terreno recebido do servidor.
 pub struct Chunk {
+    /// Coordenada X do chunk (em chunks).
     pub cx: i32,
+    /// Coordenada Z do chunk.
     pub cz: i32,
+    /// Passo em células (LOD do chunk).
     pub step: u16,
+    /// Lado do chunk em células.
     pub g: usize,
+    /// Alturas (`g×g`).
     pub height: Vec<f32>,
+    /// Nível de água (`g×g`).
     pub water: Vec<f32>,
+    /// Intensidade de rio (`g×g`).
     pub river: Vec<f32>,
+    /// Cor RGB (`g×g×3`).
     pub color: Vec<u8>,
+    /// Máscara do mundo (`g×g`).
     pub mask: Vec<u8>,
 }
 
@@ -71,7 +91,7 @@ fn read_error(s: &mut TcpStream, hdr: &[u8]) -> std::io::Error {
         Ok(()) => String::from_utf8_lossy(&msg).into_owned(),
         Err(e) => format!("erro do servidor (leitura falhou: {e})"),
     };
-    std::io::Error::new(std::io::ErrorKind::Other, text)
+    std::io::Error::other(text)
 }
 
 fn u16_at(b: &[u8], o: usize) -> u16 {
@@ -143,16 +163,16 @@ pub fn fetch_chunk(s: &mut TcpStream, cx: i32, cz: i32, step: u16) -> std::io::R
     let mut water = vec![0.0f32; cnt];
     let mut river = vec![0.0f32; cnt];
     read_exact(s, &mut f)?;
-    for k in 0..cnt {
-        height[k] = f32_at(&f, k * 4);
+    for (k, h) in height.iter_mut().enumerate() {
+        *h = f32_at(&f, k * 4);
     }
     read_exact(s, &mut f)?;
-    for k in 0..cnt {
-        water[k] = f32_at(&f, k * 4);
+    for (k, w) in water.iter_mut().enumerate() {
+        *w = f32_at(&f, k * 4);
     }
     read_exact(s, &mut f)?;
-    for k in 0..cnt {
-        river[k] = f32_at(&f, k * 4);
+    for (k, r) in river.iter_mut().enumerate() {
+        *r = f32_at(&f, k * 4);
     }
     let mut color = vec![0u8; cnt * 3];
     read_exact(s, &mut color)?;

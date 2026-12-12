@@ -22,15 +22,21 @@ use super::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// ISA escolhida para os kernels.
 pub enum Backend {
+    /// Referência escalar portátil.
     Scalar,
+    /// AVX2 (x86_64, 8 lanes).
     Avx2,
+    /// SSE4.1 (x86_64, 4 lanes).
     Sse41,
+    /// NEON (aarch64, 4 lanes).
     #[allow(dead_code)] // só existe em aarch64
     Neon,
 }
 
 impl Backend {
+    /// Nome da ISA, usado em logs e em `TerrainGenerator::name`.
     pub fn name(self) -> &'static str {
         match self {
             Backend::Scalar => "scalar",
@@ -133,7 +139,7 @@ mod x86 {
                 b[row + i] = diffuse_one(a, n, cell, j, i, j0, j1);
             }
             let mut i = 1usize;
-            while i + 8 <= n - 1 {
+            while i + 8 < n {
                 let ip = a.as_ptr().add(row + i);
                 let left = _mm256_loadu_ps(ip.sub(1));
                 let right = _mm256_loadu_ps(ip.add(1));
@@ -190,6 +196,7 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
+    #[allow(clippy::too_many_arguments)] // kernel: buffers independentes
     pub unsafe fn insolation_avx2(
         height: &[f32],
         temp0: &[f32],
@@ -227,7 +234,7 @@ mod x86 {
             temp[row + n - 1] =
                 insolation_one(height, temp0, n, cell, sea, sun, lapse, j, n - 1, j0, j1);
             let mut i = 1usize;
-            while i + 8 <= n - 1 {
+            while i + 8 < n {
                 let hp = height.as_ptr().add(row + i);
                 let left = _mm256_loadu_ps(hp.sub(1));
                 let right = _mm256_loadu_ps(hp.add(1));
@@ -305,7 +312,7 @@ mod x86 {
             dst[row + n - 1] =
                 (src[row + n - 2] + src[row + n - 1] + src[row + n - 1]) * (1.0 / 3.0);
             let mut i = 1usize;
-            while i + 8 <= n - 1 {
+            while i + 8 < n {
                 let l = _mm256_loadu_ps(src.as_ptr().add(row + i - 1));
                 let c = _mm256_loadu_ps(src.as_ptr().add(row + i));
                 let r = _mm256_loadu_ps(src.as_ptr().add(row + i + 1));
@@ -370,7 +377,7 @@ mod x86 {
                 b[row + i] = diffuse_one(a, n, cell, j, i, j0, j1);
             }
             let mut i = 1usize;
-            while i + 4 <= n - 1 {
+            while i + 4 < n {
                 let ip = a.as_ptr().add(row + i);
                 let left = _mm_loadu_ps(ip.sub(1));
                 let right = _mm_loadu_ps(ip.add(1));
@@ -402,6 +409,7 @@ mod x86 {
     }
 
     #[target_feature(enable = "sse4.1")]
+    #[allow(clippy::too_many_arguments)] // kernel: buffers independentes
     pub unsafe fn insolation_sse(
         height: &[f32],
         temp0: &[f32],
@@ -438,7 +446,7 @@ mod x86 {
             temp[row + n - 1] =
                 insolation_one(height, temp0, n, cell, sea, sun, lapse, j, n - 1, j0, j1);
             let mut i = 1usize;
-            while i + 4 <= n - 1 {
+            while i + 4 < n {
                 let hp = height.as_ptr().add(row + i);
                 let left = _mm_loadu_ps(hp.sub(1));
                 let right = _mm_loadu_ps(hp.add(1));
@@ -490,7 +498,7 @@ mod x86 {
             dst[row + n - 1] =
                 (src[row + n - 2] + src[row + n - 1] + src[row + n - 1]) * (1.0 / 3.0);
             let mut i = 1usize;
-            while i + 4 <= n - 1 {
+            while i + 4 < n {
                 let l = _mm_loadu_ps(src.as_ptr().add(row + i - 1));
                 let c = _mm_loadu_ps(src.as_ptr().add(row + i));
                 let r = _mm_loadu_ps(src.as_ptr().add(row + i + 1));
@@ -560,7 +568,7 @@ mod neon {
                 b[row + i] = neigh_one(a, n, cell, j, i, j0, j1);
             }
             let mut i = 1usize;
-            while i + 4 <= n - 1 {
+            while i + 4 < n {
                 let ip = a.as_ptr().add(row + i);
                 let left = vld1q_f32(ip.sub(1));
                 let right = vld1q_f32(ip.add(1));
@@ -640,7 +648,7 @@ mod neon {
             temp[row + n - 1] =
                 ins_one(height, temp0, n, cell, sea, sun, lapse, j, n - 1, j0, j1);
             let mut i = 1usize;
-            while i + 4 <= n - 1 {
+            while i + 4 < n {
                 let hp = height.as_ptr().add(row + i);
                 let left = vld1q_f32(hp.sub(1));
                 let right = vld1q_f32(hp.add(1));
@@ -712,7 +720,7 @@ mod neon {
             dst[row + n - 1] =
                 (src[row + n - 2] + src[row + n - 1] + src[row + n - 1]) * (1.0 / 3.0);
             let mut i = 1usize;
-            while i + 4 <= n - 1 {
+            while i + 4 < n {
                 let l = vld1q_f32(src.as_ptr().add(row + i - 1));
                 let c = vld1q_f32(src.as_ptr().add(row + i));
                 let r = vld1q_f32(src.as_ptr().add(row + i + 1));
@@ -750,6 +758,7 @@ mod neon {
 }
 
 // ------------------------------------------------------------------ dispatch
+/// Difusão de talude com a melhor ISA disponível (escalar em `n < 4`).
 pub fn diffuse(a: &[f32], b: &mut [f32], n: usize, cell: f32) {
     if n < 4 {
         diffuse_scalar(a, b, n, cell);
@@ -766,6 +775,7 @@ pub fn diffuse(a: &[f32], b: &mut [f32], n: usize, cell: f32) {
     }
 }
 
+/// Insolação por aspecto com a melhor ISA disponível (escalar em `n < 4`).
 #[allow(clippy::too_many_arguments)]
 pub fn insolation(
     height: &[f32],
@@ -798,6 +808,7 @@ pub fn insolation(
     }
 }
 
+/// Box blur 3 horizontal com a melhor ISA disponível.
 pub fn blur_rows(src: &[f32], dst: &mut [f32], n: usize) {
     if n < 4 {
         blur_rows_scalar(src, dst, n);
@@ -814,6 +825,7 @@ pub fn blur_rows(src: &[f32], dst: &mut [f32], n: usize) {
     }
 }
 
+/// Box blur 3 vertical com a melhor ISA disponível.
 pub fn blur_cols(src: &[f32], dst: &mut [f32], n: usize) {
     if n < 4 {
         blur_cols_scalar(src, dst, n);
@@ -834,6 +846,7 @@ pub fn blur_cols(src: &[f32], dst: &mut [f32], n: usize) {
 /// Backend SIMD com despacho em tempo de execução.
 pub struct Simd;
 
+/// Instância única do backend SIMD.
 pub static SIMD: Simd = Simd;
 
 impl TerrainGenerator for Simd {

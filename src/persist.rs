@@ -79,6 +79,8 @@ fn key(p: &Params) -> u64 {
     )
 }
 
+/// Caminho do arquivo de cache para estes parâmetros (a chave do gerador,
+/// que muda com o código e com os ajustes, entra no nome).
 pub fn path_for(dir: &str, p: &Params) -> String {
     let k = key(p);
     format!(

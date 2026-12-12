@@ -72,16 +72,23 @@ pub fn mu(level: &str) -> f32 {
 
 /// Um arquétipo de árvore com seus parâmetros climáticos e alométricos.
 pub struct Archetype {
+    /// Identificador do arquétipo.
     pub id: &'static str,
+    /// Bioma típico.
     pub biome: &'static str,
+    /// Grupo sucessional ("Pioneira", "Secundária" ou clímax).
     pub level: &'static str,
+    /// Espécie de referência (nome comum).
     pub reference: &'static str,
     /// T_min, T_opt, T_max (°C)
     pub t: [f32; 3],
     /// W_0, W_1, W_sat, p_anox
     pub w: [f32; 4],
+    /// Luz mínima para crescer (0..1).
     pub l_min: f32,
+    /// Diâmetro máximo do tronco (m).
     pub d_max: f32,
+    /// Altura máxima (m).
     pub h_max: f32,
     /// taxa de crescimento inicial
     pub r: f32,
@@ -89,17 +96,21 @@ pub struct Archetype {
     pub m: f32,
     /// forma da altura
     pub a: f32,
+    /// expoente da altura
     pub b: f32,
     /// copa
     pub c: f32,
+    /// expoente da copa
     pub d: f32,
     /// β_0 / β_s (base da copa)
     pub beta: [f32; 2],
     /// δ / α (bifurcação e da Vinci)
     pub delta: f32,
+    /// expoente de da Vinci (raio dos filhos).
     pub alpha: f32,
     /// tortuosidade em graus
     pub tort: f32,
+    /// Padrão de filotaxia ("espiral", "alterna", "oposta", "verticilo", "coroa").
     pub phyllotaxis: &'static str,
 }
 
@@ -231,13 +242,17 @@ use crate::obj::Mesh;
 /// tufo é gerada uma vez e reaproveitada por instância no render.
 #[derive(Clone, Copy)]
 pub struct Tuft {
+    /// Posição do tufo (no espaço da árvore).
     pub at: [f32; 3],
+    /// Direção do eixo do tufo.
     pub axis: [f32; 3],
+    /// Tamanho do tufo.
     pub size: f32,
 }
 
 /// Árvore crescida: malha + medidas usadas.
 pub struct Grown {
+    /// Malha da árvore (madeira + folhagem assada).
     pub mesh: Mesh,
     /// tufos de folhagem fora da malha (o render instancia cada um)
     pub tufts: Vec<Tuft>,
@@ -497,12 +512,9 @@ fn strand(out: &mut Grown, at: [f32; 3], len: f32, rng: &mut Rng) {
         let q = add(p, mul(dir, len / segs as f32));
         let span = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
         let axis = norm(add(dir, [rng.range(-0.3, 0.3), -0.30, rng.range(-0.3, 0.3)]));
-        // tufos espaçados ao longo do fio: cobre o comprimento sem um folíolo
-        // por posição (fio comprido deixa de parecer cordão de contas)
-        for tt in [0.55f32] {
-            let pp = add(p, mul(span, tt));
-            push_tuft(out, pp, tuft, axis);
-        }
+        // um tufo por segmento: cobre o fio sem um folíolo por posição
+        // (fio comprido deixa de parecer cordão de contas)
+        push_tuft(out, add(p, mul(span, 0.55)), tuft, axis);
         p = q;
         dir = norm(add(dir, [0.0, -0.08, 0.0]));
     }
@@ -706,7 +718,12 @@ fn leaf_geo_n(m: &mut Mesh, at: [f32; 3], size: f32, axis: [f32; 3], n: usize, r
     }
 }
 
+/// Grafo do esqueleto: arestas (início, fim, raio), pontos de atração e
+/// ligações (aresta, atração).
+type Skeleton = (Vec<([f32; 3], [f32; 3], f32)>, Vec<[f32; 3]>, Vec<(usize, usize)>);
+
 /// Esqueleto por atração: pontos dentro da casca puxam os galhos até eles.
+#[allow(clippy::too_many_arguments)] // kernel: os parâmetros são independentes
 fn colonize(
     roots: &[[f32; 3]],
     h: f32,
@@ -716,7 +733,7 @@ fn colonize(
     root_r: f32,
     age: f32,
     rng: &mut Rng,
-) -> (Vec<([f32; 3], [f32; 3], f32)>, Vec<[f32; 3]>, Vec<(usize, usize)>) {
+) -> Skeleton {
     let mut nodes: Vec<[f32; 3]> = roots.to_vec();
     let mut depth: Vec<u32> = vec![0; nodes.len()];
     let mut edges: Vec<(usize, usize)> = Vec::new();

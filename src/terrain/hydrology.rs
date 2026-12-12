@@ -149,7 +149,7 @@ pub(crate) fn priority_flood(h: &[f32], n: usize, sea: f32) -> Flood {
 
 // ---------------------------------------------------------------- rios
 /// Suaviza um campo com box blur 3x3 separável (tira o serrilhado de grade).
-fn blur3(a: &mut Vec<f32>, n: usize, backend: &dyn TerrainGenerator) {
+fn blur3(a: &mut [f32], n: usize, backend: &dyn TerrainGenerator) {
     let mut tmp = vec![0.0f32; n * n];
     backend.blur_rows(a, &mut tmp, n);
     backend.blur_cols(&tmp, a, n);
@@ -160,7 +160,7 @@ fn blur3(a: &mut Vec<f32>, n: usize, backend: &dyn TerrainGenerator) {
 /// deslocado por um campo de ruído suave (meandros), e a máscara/leito são
 /// suavizados no fim, então o traçado não fica preso à grade de células.
 /// Devolve a intensidade do rio (0..1) e escava `h` no leito.
-
+///
 /// Liga cada lago ao rio mais próximo por um canal curto. A busca é em largura
 /// limitada (algumas centenas de metros): o canal segue o caminho de menor
 /// esforço e só é escavado se o divisor não for alto demais. O nível d'água do
@@ -360,6 +360,7 @@ pub(crate) fn connect_water(
     }
 }
 
+#[allow(clippy::too_many_arguments)] // etapas do rio recebem cada campo por referência
 pub(crate) fn carve_rivers(
     h: &mut [f32],
     flood: &Flood,
@@ -434,8 +435,7 @@ pub(crate) fn carve_rivers(
         let s = (dx * dx + dz * dz).sqrt().max(0.002);
         // v = R^(2/3) S^(1/2)/n,  Q = v W d  ->  d = (Q n / (W S^1/2))^(3/5)
         let depth = ((q * tun().manning_n / (width * s.sqrt())).powf(0.6) * tun().depth_scale)
-            .max(1.0)
-            .min(42.0);
+            .clamp(1.0, 42.0);
         // L = c A^h (Hack): controla o comprimento/meandro do canal
         let l_km = tun().hack_c * a_km2.powf(tun().hack_h);
         let sigma = (width / cell * tun().river_brush).max(tun().river_brush_min);

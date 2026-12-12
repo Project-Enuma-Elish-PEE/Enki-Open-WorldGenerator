@@ -109,60 +109,104 @@ unsafe fn wref<'a>(w: *const EnkiWorld) -> Option<&'a EnkiWorld> {
     w.as_ref()
 }
 
+/// Lado do mundo em células.///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado
+/// com [`enki_free`].
 #[no_mangle]
-pub extern "C" fn enki_n(w: *const EnkiWorld) -> u32 {
+pub unsafe extern "C" fn enki_n(w: *const EnkiWorld) -> u32 {
     unsafe { wref(w) }.map_or(0, |w| w.world.n as u32)
 }
 
+/// Tamanho do mundo em metros.///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado
+/// com [`enki_free`].
 #[no_mangle]
-pub extern "C" fn enki_world_size(w: *const EnkiWorld) -> f32 {
+pub unsafe extern "C" fn enki_world_size(w: *const EnkiWorld) -> f32 {
     unsafe { wref(w) }.map_or(0.0, |w| w.world.world)
 }
 
+/// Nível do mar.///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado
+/// com [`enki_free`].
 #[no_mangle]
-pub extern "C" fn enki_sea(w: *const EnkiWorld) -> f32 {
+pub unsafe extern "C" fn enki_sea(w: *const EnkiWorld) -> f32 {
     unsafe { wref(w) }.map_or(0.0, |w| w.world.sea)
 }
 
-// vetores do mundo: ponteiro para o início, sem cópia (válido até enki_free)
+/// Altura por célula (`n×n`), ponteiro para o início do vetor
+/// (sem cópia, válido até [`enki_free`]).///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado
+/// com [`enki_free`].
 #[no_mangle]
-pub extern "C" fn enki_height(w: *const EnkiWorld) -> *const f32 {
+pub unsafe extern "C" fn enki_height(w: *const EnkiWorld) -> *const f32 {
     unsafe { wref(w) }.map_or(ptr::null(), |w| w.world.height.as_ptr())
 }
 
+/// Água por célula (`n×n`), sem cópia (válido até [`enki_free`]).///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado
+/// com [`enki_free`].
 #[no_mangle]
-pub extern "C" fn enki_water(w: *const EnkiWorld) -> *const f32 {
+pub unsafe extern "C" fn enki_water(w: *const EnkiWorld) -> *const f32 {
     unsafe { wref(w) }.map_or(ptr::null(), |w| w.world.water.as_ptr())
 }
 
+/// Rio por célula (`n×n`), sem cópia (válido até [`enki_free`]).///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado
+/// com [`enki_free`].
 #[no_mangle]
-pub extern "C" fn enki_river(w: *const EnkiWorld) -> *const f32 {
+pub unsafe extern "C" fn enki_river(w: *const EnkiWorld) -> *const f32 {
     unsafe { wref(w) }.map_or(ptr::null(), |w| w.world.river.as_ptr())
 }
 
+/// Temperatura por célula (`n×n`), sem cópia (válido até [`enki_free`]).///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado
+/// com [`enki_free`].
 #[no_mangle]
-pub extern "C" fn enki_temp(w: *const EnkiWorld) -> *const f32 {
+pub unsafe extern "C" fn enki_temp(w: *const EnkiWorld) -> *const f32 {
     unsafe { wref(w) }.map_or(ptr::null(), |w| w.world.temp.as_ptr())
 }
 
+/// Umidade por célula (`n×n`), sem cópia (válido até [`enki_free`]).///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado
+/// com [`enki_free`].
 #[no_mangle]
-pub extern "C" fn enki_humid(w: *const EnkiWorld) -> *const f32 {
+pub unsafe extern "C" fn enki_humid(w: *const EnkiWorld) -> *const f32 {
     unsafe { wref(w) }.map_or(ptr::null(), |w| w.world.humid.as_ptr())
 }
 
+/// Cor RGBA por célula (`n×n×4`), sem cópia (válido até [`enki_free`]).///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado
+/// com [`enki_free`].
 #[no_mangle]
-pub extern "C" fn enki_color(w: *const EnkiWorld) -> *const u8 {
+pub unsafe extern "C" fn enki_color(w: *const EnkiWorld) -> *const u8 {
     unsafe { wref(w) }.map_or(ptr::null(), |w| w.world.color.as_ptr() as *const u8)
 }
 
+/// Máscara de bioma por célula (`n×n`), sem cópia (válido até [`enki_free`]).///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado
+/// com [`enki_free`].
 #[no_mangle]
-pub extern "C" fn enki_mask(w: *const EnkiWorld) -> *const u8 {
+pub unsafe extern "C" fn enki_mask(w: *const EnkiWorld) -> *const u8 {
     unsafe { wref(w) }.map_or(ptr::null(), |w| w.world.mask.as_ptr())
 }
 
 /// Grava biomas/relevo/água em `<out>/<mundo>/`. 0 = ok, -1 = erro.
+///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado,
+/// e `out` deve ser nulo ou uma string C válida.
 #[no_mangle]
-pub extern "C" fn enki_write_maps(w: *const EnkiWorld, out: *const c_char) -> i32 {
+pub unsafe extern "C" fn enki_write_maps(w: *const EnkiWorld, out: *const c_char) -> i32 {
     let r = catch_unwind(AssertUnwindSafe(|| {
         let (Some(w), Some(out)) = (unsafe { wref(w) }, cstr(out)) else {
             set_error("ponteiro nulo");
@@ -178,8 +222,12 @@ pub extern "C" fn enki_write_maps(w: *const EnkiWorld, out: *const c_char) -> i3
 }
 
 /// Grava o mundo em cache. 0 = ok, -1 = erro.
+///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro válido de [`enki_open`] ainda não liberado,
+/// e `cache_dir` deve ser nulo ou uma string C válida.
 #[no_mangle]
-pub extern "C" fn enki_save(w: *const EnkiWorld, cache_dir: *const c_char) -> i32 {
+pub unsafe extern "C" fn enki_save(w: *const EnkiWorld, cache_dir: *const c_char) -> i32 {
     let r = catch_unwind(AssertUnwindSafe(|| {
         let (Some(w), Some(dir)) = (unsafe { wref(w) }, cstr(cache_dir)) else {
             set_error("ponteiro nulo");
@@ -199,8 +247,13 @@ pub extern "C" fn enki_save(w: *const EnkiWorld, cache_dir: *const c_char) -> i3
     })
 }
 
+/// Libera o mundo devolvido por [`enki_open`].
+///
+/// # Safety
+/// `w` deve ser nulo ou um ponteiro de [`enki_open`] que não será mais usado
+/// depois desta chamada.
 #[no_mangle]
-pub extern "C" fn enki_free(w: *mut EnkiWorld) {
+pub unsafe extern "C" fn enki_free(w: *mut EnkiWorld) {
     if w.is_null() {
         return;
     }

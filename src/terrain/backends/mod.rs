@@ -27,19 +27,31 @@ pub(super) const INSOL_GAIN: f32 = 0.075;
 /// Parâmetros dos campos climáticos calculados na GPU.
 #[derive(Clone, Copy)]
 pub struct ClimateSpec {
+    /// Seed do mundo (a mesma do gerador).
     pub seed: u32,
+    /// Lado da grade em células.
     pub n: usize,
+    /// Tamanho do mundo em metros.
     pub world: f32,
+    /// Ganho da insolação.
     pub gain: f32,
-    /// (frequência, offset x, offset y, oitavas)
+    /// Temperatura: (frequência, offset x, offset y, oitavas).
     pub t: (f32, f32, f32, u32),
+    /// Umidade: (frequência, offset x, offset y, oitavas).
     pub h: (f32, f32, f32, u32),
+    /// Relevo: (frequência, offset x, offset y, oitavas).
     pub d: (f32, f32, f32, u32),
+    /// Escala do disco de continente.
     pub disc_scale: f32,
+    /// Amplitude do ruído que deforma a costa.
     pub coast_wobble: f32,
+    /// Forma do mundo.
     pub shape: Shape,
+    /// Largura/altura (retângulo, elipse e polígono).
     pub aspect: f32,
+    /// Lados do polígono.
     pub sides: u32,
+    /// Arredondamento dos cantos do polígono (0..1).
     pub round: f32,
 }
 
@@ -73,7 +85,9 @@ pub trait TerrainGenerator: Sync {
         radius: usize,
     );
 
+    /// Box blur 3 horizontal.
     fn blur_rows(&self, src: &[f32], dst: &mut [f32], n: usize);
+    /// Box blur 3 vertical.
     fn blur_cols(&self, src: &[f32], dst: &mut [f32], n: usize);
 
     /// Campos climáticos na GPU. `None` = este backend não tem GPU; o chamador

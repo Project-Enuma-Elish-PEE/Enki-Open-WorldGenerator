@@ -27,11 +27,15 @@ use super::{Params, World};
 /// Um objeto posicionado no mundo (árvore, pedra, animal...).
 #[derive(Clone, Copy, Debug)]
 pub struct Prop {
+    /// Posição X (metros).
     pub x: f32,
+    /// Altura Y (metros).
     pub y: f32,
+    /// Posição Z (metros).
     pub z: f32,
     /// índice em `SPECIES`
     pub species: u16,
+    /// Escala em relação ao modelo base.
     pub scale: f32,
     /// rotação em torno de Y, em radianos
     pub rot: f32,
@@ -40,16 +44,23 @@ pub struct Prop {
 /// Tipo do prop: muda a densidade, o espaçamento mínimo e a cor do marcador.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
+    /// Árvore.
     Tree,
+    /// Arbusto.
     Bush,
+    /// Pedra.
     Rock,
+    /// Gramínea.
     Grass,
+    /// Animal.
     Animal,
 }
 
 /// Uma espécie e o que ela precisa para crescer.
 pub struct Species {
+    /// Nome da espécie (único).
     pub name: &'static str,
+    /// Tipo do prop.
     pub kind: Kind,
     /// faixa ideal de temperatura local (0..1)
     pub t: (f32, f32),
@@ -187,7 +198,7 @@ fn models() -> &'static HashMap<String, Vec<PathBuf>> {
         raw.into_iter()
             .map(|(k, mut v)| {
                 // melhor formato primeiro (glTF > FBX > OBJ)
-                v.sort_by(|a, b| b.0.cmp(&a.0));
+                v.sort_by_key(|e| std::cmp::Reverse(e.0));
                 (k, v.into_iter().map(|(_, p)| p).collect())
             })
             .collect()
@@ -281,12 +292,12 @@ fn edt_1d(f: &mut [f32]) {
         z[k + 1] = INF;
     }
     k = 0;
-    for q in 0..n {
+    for (q, dq_out) in d.iter_mut().enumerate() {
         while z[k + 1] < q as f32 {
             k += 1;
         }
         let dq = q as f32 - v[k] as f32;
-        d[q] = dq * dq + f[v[k]];
+        *dq_out = dq * dq + f[v[k]];
     }
     f.copy_from_slice(&d);
 }
@@ -482,7 +493,7 @@ fn candidate_bands(
     gsz: usize,
 ) -> Vec<(Prop, f32)> {
     let threads = std::thread::available_parallelism().map_or(1, |v| v.get()).clamp(1, 16);
-    let rows = (((w.n + threads - 1) / threads).div_ceil(stride)) * stride;
+    let rows = w.n.div_ceil(threads).div_ceil(stride) * stride;
     let bands: Vec<Vec<(Prop, f32)>> = std::thread::scope(|s| {
         let mut hs = Vec::new();
         let mut j0 = 0;

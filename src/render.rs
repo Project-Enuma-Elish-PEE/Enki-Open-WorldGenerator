@@ -1,9 +1,9 @@
-// Cena 3D: terreno em CHUNKS (LOD por distância + frustum culling + cache lazy),
-// água por chunk, céu, câmera livre.
-//
-// O mundo inteiro fica só na CPU (Arc<World>). A GPU recebe apenas os chunks
-// que a câmera enxerga, no LOD certo, construídos sob demanda. Por isso dá para
-// subir bastante o --mesh: o custo é por chunk visível, não pelo mundo todo.
+//! Cena 3D em wgpu: terreno em chunks (LOD por distância, frustum culling e
+//! cache lazy), água por chunk, céu, props instanciados e câmera livre.
+//!
+//! O mundo inteiro fica só na CPU (`Arc<World>`). A GPU recebe apenas os chunks
+//! que a câmera enxerga, no LOD certo, construídos sob demanda. Por isso dá para
+//! subir bastante o `--mesh`: o custo é por chunk visível, não pelo mundo todo.
 
 use crate::terrain::World;
 use bytemuck::{Pod, Zeroable};
@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+/// Formato da textura de profundidade dos passes 3D.
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
 /// quads por lado de um chunk, na grade da malha (LOD 0)
@@ -24,30 +25,46 @@ const BUILD_BUDGET: usize = 24;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+/// Uniform de câmera enviado aos shaders a cada quadro.
 pub struct Cam {
+    /// Matriz view-projeção.
     pub view_proj: [[f32; 4]; 4],
+    /// Posição da câmera (xyz; w livre).
     pub eye: [f32; 4],
+    /// Direção do sol (xyz) e intensidade (w).
     pub sun: [f32; 4],
+    /// Cor da névoa (xyz) e distância (w).
     pub fog: [f32; 4],
+    /// Tempo (s) em x, usado nas animações.
     pub time: [f32; 4],
+    /// Vetor "para frente" da câmera.
     pub fwd: [f32; 4],
+    /// Vetor "para cima" da câmera.
     pub up: [f32; 4],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+/// Vértice do terreno.
 pub struct Tv {
+    /// Posição.
     pub pos: [f32; 3],
+    /// Normal.
     pub nrm: [f32; 3],
+    /// Cor.
     pub col: [f32; 3],
 }
 
 /// Instância de um modelo de prop: espécie, posição, altura desejada (m) e rotação.
 #[derive(Clone, Copy)]
 pub struct PropInst {
+    /// Índice da espécie (ver `scatter::SPECIES`).
     pub species: u16,
+    /// Posição no mundo (metros).
     pub pos: [f32; 3],
+    /// Altura desejada (m).
     pub height: f32,
+    /// Rotação em torno do eixo Y (rad).
     pub rot: f32,
 }
 
@@ -98,12 +115,16 @@ fn tuft_matrix(t: &crate::tree::Tuft) -> [f32; 16] {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+/// Vértice da água.
 pub struct Wv {
+    /// Posição.
     pub pos: [f32; 3],
+    /// Profundidade (para a cor e a transparência).
     pub depth: f32,
 }
 
 // ------------------------------------------------ matemática
+/// Normaliza `v` (devolve `v` se ele for quase nulo).
 pub fn norm(v: [f32; 3]) -> [f32; 3] {
     let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
     [v[0] / l, v[1] / l, v[2] / l]
@@ -115,6 +136,7 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// Matriz de projeção perspectiva (`fov_y` vertical, em radianos).
 pub fn perspective(fov_y: f32, aspect: f32, znear: f32, zfar: f32) -> [f32; 16] {
     let f = 1.0 / (fov_y * 0.5).tan();
     let nf = 1.0 / (znear - zfar);
@@ -126,6 +148,7 @@ pub fn perspective(fov_y: f32, aspect: f32, znear: f32, zfar: f32) -> [f32; 16] 
     ]
 }
 
+/// Matriz de visão olhando de `eye` para `target`.
 pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> [f32; 16] {
     let f = norm([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]);
     let s = norm(cross(f, up));
@@ -138,6 +161,7 @@ pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> [f32; 16] {
     ]
 }
 
+/// Multiplica duas matrizes 4x4 (coluna maior).
 pub fn mul(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
     let mut o = [0.0f32; 16];
     for c in 0..4 {
@@ -174,18 +198,25 @@ fn aabb_visible(planes: &[[f32; 4]; 6], b: &[f32; 6]) -> bool {
 }
 
 #[derive(Clone, Copy)]
+/// Câmera livre: posição, ângulos e campo de visão.
 pub struct Camera {
+    /// Posição da câmera.
     pub eye: [f32; 3],
+    /// Rotação em torno do eixo Y (rad).
     pub yaw: f32,
+    /// Inclinação (rad).
     pub pitch: f32,
+    /// Campo de visão vertical (rad).
     pub fov: f32,
 }
 
 impl Camera {
+    /// Vetor unitário para onde a câmera aponta.
     pub fn dir(&self) -> [f32; 3] {
         let cp = self.pitch.cos();
         [self.yaw.sin() * cp, self.pitch.sin(), -self.yaw.cos() * cp]
     }
+    /// Matriz view-projeção para o aspecto e o plano distante dados.
     pub fn view_proj(&self, aspect: f32, far: f32) -> [f32; 16] {
         let d = self.dir();
         let target = [self.eye[0] + d[0], self.eye[1] + d[1], self.eye[2] + d[2]];
@@ -214,9 +245,13 @@ struct ChunkMesh {
 }
 
 // ------------------------------------------------ renderer
+/// Renderizador wgpu: pipelines, cache de chunks e buffers de instâncias.
 pub struct Renderer {
+    /// Dispositivo wgpu.
     pub device: wgpu::Device,
+    /// Fila wgpu (envio de comandos e escritas).
     pub queue: wgpu::Queue,
+    /// Instante de criação (base do tempo de animação).
     pub start: Instant,
     terrain_pipe: wgpu::RenderPipeline,
     water_pipe: wgpu::RenderPipeline,
@@ -248,6 +283,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// Cria o renderizador e todos os pipelines para o `format` da superfície.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let cam_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cam"),
@@ -641,8 +677,8 @@ impl Renderer {
     pub fn set_world(&mut self, w: Arc<World>, max_side: usize, view_m: f32) {
         let n = w.n;
         self.step = (((n - 1) as f32 / max_side.max(2) as f32).ceil() as usize).max(1);
-        let quads = ((n - 1) + self.step - 1) / self.step;
-        self.nch = (quads + CH - 1) / CH;
+        let quads = (n - 1).div_ceil(self.step);
+        self.nch = quads.div_ceil(CH);
 
         let cs = w.cell_size();
         self.bounds.clear();
@@ -789,7 +825,7 @@ impl Renderer {
                             continue;
                         }
                         let depth = w.water[k] - w.height[k];
-                        if depth > 0.05 && best.map_or(true, |bb| depth > bb.0) {
+                        if depth > 0.05 && best.is_none_or(|bb| depth > bb.0) {
                             best = Some((depth, w.water[k]));
                         }
                     }
@@ -1052,6 +1088,7 @@ impl Renderer {
         self.update(cam, aspect, far, usize::MAX);
     }
 
+    /// Desenha um quadro na `view` (com `depth`), atualizando os chunks visíveis.
     pub fn render(&mut self, view: &wgpu::TextureView, depth: &wgpu::TextureView, cam: &Camera, aspect: f32, far: f32) {
         let far = far.min(self.view_dist * 1.25 + 500.0);
         self.update(cam, aspect, far, BUILD_BUDGET);
@@ -1199,8 +1236,10 @@ fn load_sky(device: &wgpu::Device, queue: &wgpu::Queue, path: &str) -> (wgpu::Te
     (tex.create_view(&Default::default()), flag)
 }
 
+/// Direção do sol usada no céu e na iluminação.
 pub const SUN: [f32; 3] = [-0.55, 0.62, 0.42];
 
+/// Cria a textura de profundidade do tamanho pedido e devolve a view.
 pub fn make_depth(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {

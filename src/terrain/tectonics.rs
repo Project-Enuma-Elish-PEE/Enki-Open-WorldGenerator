@@ -13,6 +13,7 @@ fn flex_1d(q: &[f32], dx: f32) -> Vec<f32> {
     let n = q.len();
     let mut re = vec![0.0f32; n];
     let mut im = vec![0.0f32; n];
+    #[allow(clippy::needless_range_loop)] // x é coordenada da DFT, não índice de um slice só
     for f in 0..n {
         let (mut sr, mut si) = (0.0f32, 0.0f32);
         let w = std::f32::consts::TAU * f as f32 / n as f32;
@@ -27,6 +28,7 @@ fn flex_1d(q: &[f32], dx: f32) -> Vec<f32> {
     let k = tun().flex_drho * tun().grav;
     let rho_c_g = 2700.0 * tun().grav;
     let mut out = vec![0.0f32; n];
+    #[allow(clippy::needless_range_loop)] // idem: x é a coordenada de saída
     for x in 0..n {
         let mut sum = 0.0f32;
         for f in 0..n {

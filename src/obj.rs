@@ -7,8 +7,11 @@ use std::path::Path;
 
 /// Malha carregada: vértices, normais (paralelas) e índices de triângulos.
 pub struct Mesh {
+    /// Posições dos vértices.
     pub pos: Vec<[f32; 3]>,
+    /// Normais (uma por vértice, paralela a `pos`).
     pub nrm: Vec<[f32; 3]>,
+    /// Índices dos triângulos (em `pos`/`nrm`).
     pub idx: Vec<u32>,
 }
 
@@ -70,6 +73,7 @@ pub fn write(path: &Path, m: &Mesh, wood: usize) -> std::io::Result<()> {
     std::fs::write(path, s)
 }
 
+/// Lê um OBJ (`v`/`f`), triangula em leque e calcula as normais pela média das faces.
 pub fn load(path: &Path) -> std::io::Result<Mesh> {
     let f = std::fs::File::open(path)?;
     let mut pos: Vec<[f32; 3]> = Vec::new();

@@ -459,7 +459,7 @@ pub(crate) fn erode_parallel(h: &mut [f32], n: usize, count: u32, seed: u32, sea
     let mut start = 0usize;
     while start < count {
         // a erosão por gotas é a etapa mais longa: progresso a cada 32 blocos
-        if start % (ERODE_BLOCK * 32) == 0 {
+        if start.is_multiple_of(ERODE_BLOCK * 32) {
             progress(0.40 + 0.30 * start as f32 / count.max(1) as f32, "erosao");
         }
         let end = (start + ERODE_BLOCK).min(count);
@@ -474,7 +474,7 @@ pub(crate) fn erode_parallel(h: &mut [f32], n: usize, count: u32, seed: u32, sea
                 handles.push(s.spawn(move || {
                     let mut ov = Overlay::new();
                     let mut out: Vec<(usize, Vec<(u32, f32)>)> =
-                        Vec::with_capacity((cnt + nt - 1) / nt);
+                        Vec::with_capacity(cnt.div_ceil(nt));
                     let mut idx = start + t;
                     while idx < end {
                         ov.clear();
